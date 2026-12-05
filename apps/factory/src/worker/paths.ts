@@ -16,7 +16,9 @@ export const artifactDir = (dataDir: string, packageId: string) =>
 export function branchName(pkg: Pick<PackageRow, 'id' | 'title'>): string {
   const slug = pkg.title
     .toLowerCase()
+    .replace(/ß/g, 'ss')
     .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)

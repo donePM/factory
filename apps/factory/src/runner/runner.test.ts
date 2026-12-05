@@ -82,11 +82,13 @@ describe('runner', () => {
   it('claude runner retries once in the same session and hides secrets from the CLI', async () => {
     const bin = join(dir, 'claude');
     const envDump = join(dir, 'env.txt');
+    const argsDump = join(dir, 'args.txt');
     // First call: prose without JSON. With --resume: the contract object.
     await writeFile(
       bin,
       `#!/bin/sh
 env > ${envDump}
+printf '%s\\n' "$@" > ${argsDump}
 case "$*" in
   *--resume*) echo '${JSON.stringify({ session_id: 's1', structured_output: good })}' ;;
   *) echo '${JSON.stringify({ session_id: 's1', result: 'I am done.' })}' ;;
@@ -104,6 +106,10 @@ esac
       expect(res).toMatchObject({ ok: true, output: good });
       expect(res.log).toContain('--- retry ---');
       expect(await readFile(envDump, 'utf8')).not.toContain('DATABASE_URL');
+      // The CLI validates --json-schema against draft-07 and rejects the 2020-12 meta-schema.
+      const args = (await readFile(argsDump, 'utf8')).split('\n');
+      const schema = JSON.parse(args[args.indexOf('--json-schema') + 1] ?? '');
+      expect(schema.$schema).toBe('http://json-schema.org/draft-07/schema#');
     } finally {
       delete process.env.DATABASE_URL;
     }
