@@ -3,7 +3,7 @@ import { acquireBranchLock } from '../../db/locks.ts';
 import { counters, defer, listTransitions, transition } from '../../db/packages.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
-import { changedFiles, removeWorktree } from '../../git/worktree.ts';
+import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
@@ -66,10 +66,12 @@ export const integrating: Step = async (ctx, pkg) => {
   }
   await pushBranch(wt, branch, { signal });
 
+  const stat = await diffStat(wt, target);
   const decision = decideMerge({
     policy: project.policy,
     loopType: pkg.loop_type,
-    changedFiles: await changedFiles(wt, target),
+    changedFiles: stat.files.map((f) => f.path),
+    linesChanged: stat.lines,
     approved: pkg.approved_at !== null,
   });
   if (!decision.merge) {
@@ -81,8 +83,17 @@ export const integrating: Step = async (ctx, pkg) => {
       summary:
         decision.reason === 'protected_paths'
           ? `protected paths changed: ${decision.paths.join(', ')}`
-          : `no auto-merge (${decision.reason}); branch ${branch} is pushed`,
-      context: { reason: decision.reason, paths: decision.paths, branch, commit: head },
+          : decision.reason === 'pr_too_large'
+            ? `PR too large: ${stat.files.length} files, ${stat.lines} lines`
+            : `no auto-merge (${decision.reason}); branch ${branch} is pushed`,
+      context: {
+        reason: decision.reason,
+        paths: decision.paths,
+        files: stat.files.length,
+        lines: stat.lines,
+        branch,
+        commit: head,
+      },
     });
     return null;
   }

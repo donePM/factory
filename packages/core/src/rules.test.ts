@@ -42,7 +42,13 @@ describe('decideMerge', () => {
 
   it('auto-merges a small task without protected paths', () => {
     expect(
-      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: ['app/Foo.php'], approved: false }),
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: ['app/Foo.php'],
+        linesChanged: 1,
+        approved: false,
+      }),
     ).toEqual({ merge: true, reason: 'auto_merge' });
   });
 
@@ -51,6 +57,7 @@ describe('decideMerge', () => {
       policy,
       loopType: 'SMALL_TASK',
       changedFiles: ['app/Foo.php', 'database/migrations/2026_01_01_create.php'],
+      linesChanged: 1,
       approved: false,
     });
     expect(d).toEqual({
@@ -61,15 +68,50 @@ describe('decideMerge', () => {
   });
 
   it('asks a human for a loop type outside the allow list or with auto-merge off', () => {
-    expect(decideMerge({ policy, loopType: 'PRD_FEATURE', changedFiles: [], approved: false }).merge).toBe(
-      false,
-    );
+    expect(
+      decideMerge({ policy, loopType: 'PRD_FEATURE', changedFiles: [], linesChanged: 1, approved: false })
+        .merge,
+    ).toBe(false);
     const off = parsePolicy({ pr_and_integration: { auto_merge: { enabled: false } } });
     expect(
-      decideMerge({ policy: off, loopType: 'SMALL_TASK', changedFiles: [], approved: false }),
+      decideMerge({
+        policy: off,
+        loopType: 'SMALL_TASK',
+        changedFiles: [],
+        linesChanged: 1,
+        approved: false,
+      }),
     ).toMatchObject({
       reason: 'auto_merge_disabled',
     });
+  });
+
+  it('asks a human when the diff exceeds the size guardrails', () => {
+    const files = Array.from({ length: 9 }, (_, i) => `app/F${i}.php`);
+    expect(
+      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: files, linesChanged: 9, approved: false }),
+    ).toEqual({ merge: false, reason: 'pr_too_large', paths: [] });
+    expect(
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: ['app/Foo.php'],
+        linesChanged: 401,
+        approved: false,
+      }),
+    ).toMatchObject({ reason: 'pr_too_large' });
+    expect(
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: files.slice(0, 8),
+        linesChanged: 400,
+        approved: false,
+      }),
+    ).toEqual({ merge: true, reason: 'auto_merge' });
+    expect(
+      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: files, linesChanged: 401, approved: true }),
+    ).toEqual({ merge: true, reason: 'human_approved' });
   });
 
   it('merges after human approval regardless of policy', () => {
@@ -79,6 +121,7 @@ describe('decideMerge', () => {
         policy: off,
         loopType: 'SMALL_TASK',
         changedFiles: ['database/migrations/x.php'],
+        linesChanged: 1,
         approved: true,
       }),
     ).toEqual({ merge: true, reason: 'human_approved' });
