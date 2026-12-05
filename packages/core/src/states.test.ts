@@ -8,12 +8,13 @@ import {
 } from './states.ts';
 
 describe('state machine', () => {
-  it('walks the Slice 2 happy path through the security gate', () => {
+  it('walks the Slice 3 happy path through the security and domain gates', () => {
     const path = [
       'READY',
       'IMPLEMENTING',
       'VERIFYING_LOCAL',
       'SECURITY_REVIEW',
+      'REVIEWING',
       'AWAITING_INTEGRATION',
       'INTEGRATING',
       'COMPLETED',
@@ -57,6 +58,7 @@ describe('state machine', () => {
     expect(canTransition('IMPLEMENTING', 'AWAITING_INTEGRATION')).toBe(false);
     expect(canTransition('READY', 'INTEGRATING')).toBe(false);
     expect(canTransition('VERIFYING_LOCAL', 'AWAITING_INTEGRATION')).toBe(false);
+    expect(canTransition('SECURITY_REVIEW', 'AWAITING_INTEGRATION')).toBe(false);
     expect(() => assertTransition('IMPLEMENTING', 'COMPLETED')).toThrow(IllegalTransitionError);
   });
 

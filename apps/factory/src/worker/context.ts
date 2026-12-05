@@ -3,6 +3,8 @@ import type { Logger } from 'pino';
 import type { WorkerConfig } from '../config.ts';
 import type { PackageRow } from '../db/packages.ts';
 import type { Project } from '../db/projects.ts';
+import type { GithubDeps } from '../egress/github.ts';
+import type { JiraDeps } from '../ingest/jira.ts';
 import type { AgentRunner } from '../runner/types.ts';
 
 export type WorkerDeps = {
@@ -10,6 +12,10 @@ export type WorkerDeps = {
   cfg: WorkerConfig;
   runner: AgentRunner;
   log: Logger;
+  /** Set when GITHUB_TOKEN is: PRs are opened and merged events sent; without it the local flow stays as is. */
+  github?: GithubDeps;
+  /** Set when JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are: jira sources are polled. */
+  jira?: JiraDeps;
 };
 
 export type StepContext = WorkerDeps & {

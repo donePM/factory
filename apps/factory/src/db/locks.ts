@@ -50,3 +50,33 @@ export async function holdsBranchLock(db: Db, projectId: string, targetBranch: s
   );
   return rowCount === 1;
 }
+
+/** Runs fn only when no other process holds the lock; returns undefined when it was taken. */
+export async function tryAdvisoryLock<T>(
+  pool: Pool,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T | undefined> {
+  const client = await pool.connect();
+  let broken = false;
+  try {
+    const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [
+      key,
+    ]);
+    if (!rows[0]?.ok) return undefined;
+    try {
+      return await fn();
+    } finally {
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]).catch(() => {
+        broken = true;
+      });
+    }
+  } finally {
+    client.release(broken);
+  }
+}
+
+/** Gives the target branch free while the package waits outside integration (e.g. the PR limit). */
+export async function releaseBranchLock(db: Db, packageId: string): Promise<void> {
+  await db.query('DELETE FROM branch_locks WHERE owner_package_id = $1', [packageId]);
+}

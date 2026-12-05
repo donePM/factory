@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeRunner, parseCliOutput } from './claude-code.ts';
 import { sandboxEnv } from './env.ts';
 import { FakeRunner, filesFromWorkItems } from './fake.ts';
-import { coderPrompt, securityPrompt } from './prompt.ts';
+import { codeArchPrompt, coderPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
 import type { CoderInput } from './types.ts';
 
 const input = (over: Partial<CoderInput> = {}): CoderInput => ({
@@ -29,7 +29,15 @@ describe('runner', () => {
   const signal = new AbortController().signal;
 
   it('passes only the allowlisted env, agent auth only to the agent', () => {
-    const src = { PATH: '/bin', DATABASE_URL: 'postgres://x', GITHUB_TOKEN: 't', ANTHROPIC_API_KEY: 'k' };
+    const src = {
+      PATH: '/bin',
+      DATABASE_URL: 'postgres://x',
+      GITHUB_TOKEN: 't',
+      JIRA_BASE_URL: 'https://x.atlassian.net',
+      JIRA_EMAIL: 'a@b',
+      JIRA_API_TOKEN: 'j',
+      ANTHROPIC_API_KEY: 'k',
+    };
     expect(sandboxEnv({ agentAuth: true }, src)).toEqual({ CI: '1', PATH: '/bin', ANTHROPIC_API_KEY: 'k' });
     expect(sandboxEnv({ agentAuth: false }, src)).toEqual({ CI: '1', PATH: '/bin' });
   });
@@ -154,6 +162,38 @@ esac
     expect(args).toContain('Read,Grep,Glob');
     expect(args).toContain('dontAsk');
     expect(args).not.toContain('bypassPermissions');
+  });
+
+  it('puts the diff and the a11y runtime report into the reviewer prompts', () => {
+    const base = { packageId: 'p1', title: 'Login form', diff: '+<input>' };
+    for (const str of ['Login form', '+<input>', 'architecture']) expect(codeArchPrompt(base)).toContain(str);
+    const ux = uxA11yPrompt({ ...base, a11yReport: 'exit 1\nmissing label' });
+    for (const str of ['WCAG', 'missing label', '+<input>']) expect(ux).toContain(str);
+    expect(uxA11yPrompt(base)).not.toContain('runtime report');
+  });
+
+  it('claude runner gives the domain reviewers only read-only tools', async () => {
+    const bin = join(dir, 'claude-rev');
+    const argsDump = join(dir, 'args.txt');
+    const verdict = {
+      decision: 'CHANGES_REQUESTED',
+      findings: [{ file: 'a.vue', description: 'd', fix_hint: 'f' }],
+    };
+    await writeFile(
+      bin,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsDump}\necho '${JSON.stringify({ structured_output: verdict })}'\n`,
+    );
+    await chmod(bin, 0o755);
+    const res = await new ClaudeCodeRunner({ bin }).runReviewer(
+      'UX_A11Y',
+      { packageId: 'p1', title: 't', diff: '+x', a11yReport: 'report' },
+      { cwd: dir, signal, timeoutMs: 5000 },
+    );
+    expect(res).toMatchObject({ ok: true, output: verdict });
+    const args = (await readFile(argsDump, 'utf8')).split('\n');
+    expect(args).toContain('Read,Grep,Glob');
+    expect(args).toContain('dontAsk');
+    expect(args.join('\n')).toContain('WCAG');
   });
 
   it('claude runner reports a timeout as a failed run', async () => {

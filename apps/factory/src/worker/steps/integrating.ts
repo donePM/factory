@@ -1,6 +1,8 @@
 import { bump, decideMerge, exhaustedBudget } from '@factory/core';
-import { acquireBranchLock } from '../../db/locks.ts';
-import { counters, defer, listTransitions, transition } from '../../db/packages.ts';
+import { acquireBranchLock, releaseBranchLock } from '../../db/locks.ts';
+import { enqueue, openFactoryPrs } from '../../db/outbox.ts';
+import { counters, defer, getPackage, listTransitions, transition } from '../../db/packages.ts';
+import { parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
 import { diffStat, removeWorktree } from '../../git/worktree.ts';
@@ -10,6 +12,8 @@ import { enterImplementing } from '../reloop.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
+/** PR limit: wait a few poll intervals (60 s by default) before trying to open the PR again. */
+const PR_LIMIT_WAIT_FACTOR = 4;
 
 /**
  * INTEGRATING: rebase onto the fresh target, re-check if the base moved, push the package branch,
@@ -74,7 +78,39 @@ export const integrating: Step = async (ctx, pkg) => {
     linesChanged: stat.lines,
     approved: pkg.approved_at !== null,
   });
+  // GitHub PRs only with a token and a github.com remote; otherwise the local flow stays as is.
+  const repo = ctx.github ? (ctx.github.repoOf ?? parseGithubRepo)(project.repo_url) : null;
   if (!decision.merge) {
+    if (repo && pkg.pr_number === null) {
+      const limit = project.policy.pr_and_integration.max_open_factory_prs;
+      if ((await openFactoryPrs(pool, project.id, pkg.id)) >= limit) {
+        // Wait without the branch lock: other packages may still merge into the target meanwhile.
+        await transition(pool, {
+          pkg,
+          to: 'INTEGRATING',
+          workerId: cfg.workerId,
+          reasonCode: 'PR_LIMIT_REACHED',
+          summary: `${limit} factory PR(s) open, waiting before opening another`,
+          deferSeconds: cfg.waitSeconds * PR_LIMIT_WAIT_FACTOR,
+        });
+        await releaseBranchLock(pool, pkg.id);
+        return null;
+      }
+      await enqueue(pool, {
+        projectId: project.id,
+        packageId: pkg.id,
+        target: 'github',
+        action: 'OPEN_PR',
+        key: `open_pr:${pkg.id}:${head}`,
+        payload: {
+          repo,
+          head: branch,
+          base: target,
+          title: pkg.title,
+          body: `Opened by the donePM factory for package ${pkg.id}: ${decision.reason}.`,
+        },
+      });
+    }
     await transition(pool, {
       pkg,
       to: 'AWAITING_HUMAN_APPROVAL',
@@ -138,6 +174,18 @@ export const integrating: Step = async (ctx, pkg) => {
     return null;
   }
 
+  // Before COMPLETED, so a worker dying in between enqueues it again (same key) on the retry.
+  const prNumber = repo ? (await getPackage(pool, pkg.id))?.pr_number : null;
+  if (repo && prNumber && head) {
+    await enqueue(pool, {
+      projectId: project.id,
+      packageId: pkg.id,
+      target: 'github',
+      action: 'MERGE_PR',
+      key: `merge_pr:${pkg.id}:${head}`,
+      payload: { repo, pr_number: prNumber, sha: head },
+    });
+  }
   await transition(pool, {
     pkg,
     to: 'COMPLETED',

@@ -1,10 +1,12 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { SecurityOutput } from '@factory/core';
+import type { ReviewerKind, ReviewerOutput, SecurityOutput } from '@factory/core';
 import type {
   AgentRunner,
   CoderInput,
+  ReviewerInput,
+  ReviewerRunResult,
   RunOptions,
   RunResult,
   SecurityInput,
@@ -21,6 +23,11 @@ export type FakeStep = {
 export type FakeScript = (input: CoderInput) => FakeStep | Promise<FakeStep>;
 /** What the fake security reviewer answers: a verdict, or a failed run. */
 export type FakeSecurityScript = (input: SecurityInput) => SecurityOutput | { fail: string };
+/** What a fake domain reviewer answers: a verdict, or a failed run. */
+export type FakeReviewerScript = (
+  kind: ReviewerKind,
+  input: ReviewerInput,
+) => ReviewerOutput | { fail: string };
 
 const FILE_BLOCK = /```file:([^\n`]+)\n([\s\S]*?)```/g;
 
@@ -37,15 +44,26 @@ export class FakeRunner implements AgentRunner {
   readonly name = 'fake';
   readonly calls: CoderInput[] = [];
   readonly securityCalls: SecurityInput[] = [];
+  readonly reviewerCalls: { kind: ReviewerKind; input: ReviewerInput }[] = [];
   readonly #script: FakeScript;
   readonly #security: FakeSecurityScript;
+  readonly #reviewer: FakeReviewerScript;
 
   constructor(
     script: FakeScript = filesFromWorkItems,
     security: FakeSecurityScript = () => ({ decision: 'PASS', findings: [] }),
+    reviewer: FakeReviewerScript = () => ({ decision: 'PASSED', findings: [] }),
   ) {
     this.#script = script;
     this.#security = security;
+    this.#reviewer = reviewer;
+  }
+
+  async runReviewer(kind: ReviewerKind, input: ReviewerInput): Promise<ReviewerRunResult> {
+    this.reviewerCalls.push({ kind, input });
+    const res = this.#reviewer(kind, input);
+    if ('fail' in res) return { ok: false, error: res.fail, log: `fake ${kind}: ${res.fail}` };
+    return { ok: true, output: res, log: `fake ${kind}: ${JSON.stringify(res)}` };
   }
 
   async runSecurity(input: SecurityInput): Promise<SecurityRunResult> {

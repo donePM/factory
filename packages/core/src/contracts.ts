@@ -58,10 +58,13 @@ export const REASON_CODES = [
   'VERIFY_FAILED',
   'SECURITY_PASSED',
   'SECURITY_FAILED',
+  'REVIEW_PASSED',
+  'REVIEW_CHANGES_REQUESTED',
   'LOCK_ACQUIRED',
   'REBASE_CONFLICT',
   'POST_REBASE_CHECK_FAILED',
   'TARGET_MOVED',
+  'PR_LIMIT_REACHED',
   'MERGED',
   'NEEDS_APPROVAL',
   'HUMAN_APPROVED',
@@ -88,3 +91,21 @@ export const ReloopContextSchema = z.object({
   findings: z.array(z.unknown()).optional(),
 });
 export type ReloopContext = z.infer<typeof ReloopContextSchema>;
+
+/** egress_outbox.payload_json of OPEN_PR: the dispatcher opens (or finds) the PR for the pushed branch. */
+export const OpenPrPayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  head: z.string().min(1),
+  base: z.string().min(1),
+  title: z.string().min(1),
+  body: z.string(),
+});
+export type OpenPrPayload = z.infer<typeof OpenPrPayloadSchema>;
+
+/** egress_outbox.payload_json of MERGE_PR: the target was fast-forwarded; GitHub marks the PR merged. */
+export const MergePrPayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  pr_number: z.number().int().positive(),
+  sha: z.string().min(7),
+});
+export type MergePrPayload = z.infer<typeof MergePrPayloadSchema>;

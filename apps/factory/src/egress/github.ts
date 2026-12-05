@@ -1,0 +1,117 @@
+import type { OpenPrPayload } from '@factory/core';
+import { z } from 'zod';
+
+/** GitHub access of the worker. The token comes from the worker env only and never reaches a subprocess. */
+export type GithubDeps = {
+  token: string;
+  fetch?: typeof fetch;
+  apiUrl?: string;
+  /** Maps a project's repo_url to owner/name; tests map file:// remotes. Default: parseGithubRepo. */
+  repoOf?: (repoUrl: string) => string | null;
+};
+
+/** owner/name of a github.com remote (https or ssh), else null: no PRs for other hosts. */
+export function parseGithubRepo(url: string): string | null {
+  const m =
+    /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
+      url,
+    );
+  return m?.[1] ?? null;
+}
+
+export class HttpError extends Error {
+  readonly status: number;
+  readonly headers: Headers;
+
+  constructor(method: string, path: string, status: number, headers: Headers, body: string) {
+    super(`${method} ${path} -> ${status}: ${body.slice(0, 300)}`);
+    this.name = 'HttpError';
+    this.status = status;
+    this.headers = headers;
+  }
+}
+
+const MAX_DELAY_SECONDS = 3600;
+
+/**
+ * Seconds until the next attempt: the rate limit window on 429 or an exhausted 403 (retry-after,
+ * x-ratelimit-reset), else 30 s · 2^attempt, at most an hour.
+ */
+export function retryDelay(
+  res: { status: number; headers: Headers },
+  attempt: number,
+  now = Date.now(),
+): number {
+  const limited =
+    res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0');
+  if (limited) {
+    const after = Number(res.headers.get('retry-after'));
+    if (after > 0) return Math.min(after, MAX_DELAY_SECONDS);
+    const reset = Number(res.headers.get('x-ratelimit-reset'));
+    if (reset > 0) return Math.min(Math.max(1, Math.ceil(reset - now / 1000)), MAX_DELAY_SECONDS);
+  }
+  return Math.min(30 * 2 ** attempt, MAX_DELAY_SECONDS);
+}
+
+const PrSchema = z.object({
+  number: z.number().int().positive(),
+  html_url: z.string().url(),
+  state: z.string(),
+  merged: z.boolean().optional(),
+  merged_at: z.string().nullable().optional(),
+});
+export type Pr = z.infer<typeof PrSchema>;
+
+export function githubClient(deps: GithubDeps) {
+  const api = deps.apiUrl ?? 'https://api.github.com';
+  const doFetch = deps.fetch ?? fetch;
+
+  const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+    const res = await doFetch(`${api}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${deps.token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'donepm-factory',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new HttpError(method, path, res.status, res.headers, text);
+    return text === '' ? null : JSON.parse(text);
+  };
+
+  return {
+    call,
+    /** Opens the PR; when one exists for the branch already (a retried event), returns that one. */
+    async createPr(p: OpenPrPayload): Promise<Pr> {
+      try {
+        return PrSchema.parse(
+          await call('POST', `/repos/${p.repo}/pulls`, {
+            title: p.title,
+            head: p.head,
+            base: p.base,
+            body: p.body,
+          }),
+        );
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 422 && /already exists/.test(err.message)))
+          throw err;
+        const owner = p.repo.split('/')[0];
+        const query = new URLSearchParams({ head: `${owner}:${p.head}`, state: 'all' });
+        const found = z.array(PrSchema).parse(await call('GET', `/repos/${p.repo}/pulls?${query}`))[0];
+        if (!found) throw err;
+        return found;
+      }
+    },
+    async getPr(repo: string, n: number): Promise<Pr> {
+      return PrSchema.parse(await call('GET', `/repos/${repo}/pulls/${n}`));
+    },
+    async comment(repo: string, n: number, body: string): Promise<void> {
+      await call('POST', `/repos/${repo}/issues/${n}/comments`, { body });
+    },
+  };
+}
+export type GithubClient = ReturnType<typeof githubClient>;

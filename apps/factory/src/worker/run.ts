@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isTimedOut, isWorkerState, type WorkerState } from '@factory/core';
+import { tryAdvisoryLock } from '../db/locks.ts';
 import {
   claimNext,
   counters,
@@ -10,12 +11,16 @@ import {
   transition,
 } from '../db/packages.ts';
 import { findProject, hydrateProject, type Project } from '../db/projects.ts';
+import { dispatchOnce } from '../egress/dispatch.ts';
+import { bundleOnce } from '../ingest/bundle.ts';
+import { ingestOnce } from '../ingest/poll.ts';
 import { checkAborted, type Step, type StepContext, type WorkerDeps } from './context.ts';
 import { holdLease } from './lease.ts';
 import { awaitingIntegration } from './steps/awaiting-integration.ts';
 import { implementing } from './steps/implementing.ts';
 import { integrating } from './steps/integrating.ts';
 import { ready } from './steps/ready.ts';
+import { reviewing } from './steps/reviewing.ts';
 import { security } from './steps/security.ts';
 import { verifying } from './steps/verifying.ts';
 
@@ -24,6 +29,7 @@ const STEPS: Record<WorkerState, Step> = {
   IMPLEMENTING: implementing,
   VERIFYING_LOCAL: verifying,
   SECURITY_REVIEW: security,
+  REVIEWING: reviewing,
   AWAITING_INTEGRATION: awaitingIntegration,
   INTEGRATING: integrating,
 };
@@ -120,7 +126,11 @@ async function recordInfraError(deps: WorkerDeps, pkg: PackageRow, err: Error): 
 /** Polls until stop aborts; a running step is aborted and its lease given back. */
 export async function runWorker(deps: WorkerDeps, stop: AbortSignal): Promise<void> {
   deps.log.info({ worker: deps.cfg.workerId, runner: deps.runner.name }, 'worker started');
+  let nextIngest = 0;
   while (!stop.aborted) {
+    const ingest = Date.now() >= nextIngest;
+    if (ingest) nextIngest = Date.now() + deps.cfg.ingestSeconds * 1000;
+    await backgroundTick(deps, ingest);
     const worked = await runOnce(deps, stop).catch((err: unknown) => {
       deps.log.error({ err }, 'worker loop error');
       return false;
@@ -128,4 +138,16 @@ export async function runWorker(deps: WorkerDeps, stop: AbortSignal): Promise<vo
     if (!worked) await sleep(deps.cfg.pollSeconds * 1000, undefined, { signal: stop }).catch(() => {});
   }
   deps.log.info('worker stopped');
+}
+
+/** Egress and ingest run in the worker; advisory locks keep each to one worker at a time. */
+export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<void> {
+  await tryAdvisoryLock(deps.pool, 'factory:egress', () => dispatchOnce(deps)).catch((err: unknown) =>
+    deps.log.error({ err }, 'egress dispatch error'),
+  );
+  if (!ingest) return;
+  await tryAdvisoryLock(deps.pool, 'factory:ingest', async () => {
+    await ingestOnce(deps);
+    await bundleOnce(deps);
+  }).catch((err: unknown) => deps.log.error({ err }, 'ingest error'));
 }

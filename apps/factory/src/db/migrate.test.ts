@@ -1,4 +1,4 @@
-import { PACKAGE_STATES } from '@factory/core';
+import { PACKAGE_STATES, WORKER_STATES } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from '../../test/helpers/db.ts';
@@ -12,7 +12,11 @@ describe('migrations', () => {
   beforeAll(async () => {
     db = await createTestDb({ migrated: false });
     pool = db.pool;
-    expect(await migrate(pool)).toEqual(['0001_initial_schema.sql', '0002_slice1_hardening.sql']);
+    expect(await migrate(pool)).toEqual([
+      '0001_initial_schema.sql',
+      '0002_slice1_hardening.sql',
+      '0003_slice3.sql',
+    ]);
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO projects (slug, name, repo_url) VALUES ('p', 'P', 'file:///x') RETURNING id`,
     );
@@ -22,6 +26,13 @@ describe('migrations', () => {
 
   it('is idempotent', async () => {
     expect(await migrate(pool)).toEqual([]);
+  });
+
+  it('indexes every worker state as claimable', async () => {
+    const { rows } = await pool.query<{ def: string }>(
+      `SELECT pg_get_indexdef('idx_packages_claimable'::regclass) AS def`,
+    );
+    for (const state of WORKER_STATES) expect(rows[0]?.def).toContain(`'${state}'`);
   });
 
   it('accepts exactly the states the core knows', async () => {

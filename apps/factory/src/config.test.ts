@@ -19,4 +19,21 @@ describe('worker config', () => {
       'claude-code',
     );
   });
+
+  it('reads ingest credentials only as a complete Jira set', () => {
+    expect(() => loadWorkerConfig({ ...base, JIRA_BASE_URL: 'https://x.atlassian.net' })).toThrow(
+      /JIRA_EMAIL/,
+    );
+    const cfg = loadWorkerConfig({
+      ...base,
+      GITHUB_TOKEN: 'g',
+      JIRA_BASE_URL: 'https://x.atlassian.net/',
+      JIRA_EMAIL: 'a@b',
+      JIRA_API_TOKEN: 'j',
+    });
+    expect(cfg.githubToken).toBe('g');
+    expect(cfg.jira).toEqual({ baseUrl: 'https://x.atlassian.net', email: 'a@b', apiToken: 'j' });
+    expect(cfg.ingestSeconds).toBe(60);
+    expect(loadWorkerConfig(base).jira).toBeUndefined();
+  });
 });

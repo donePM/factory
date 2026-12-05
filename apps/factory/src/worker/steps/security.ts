@@ -12,13 +12,17 @@ const DEPENDENCY_FILE =
   /(^|\/)(composer\.(json|lock)|package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|[^/]+\.lock)$/;
 
 /**
- * SECURITY_REVIEW → AWAITING_INTEGRATION, or back to IMPLEMENTING with the blocking findings.
+ * SECURITY_REVIEW → REVIEWING, or back to IMPLEMENTING with the blocking findings.
  * A failed agent run throws: the worker's infra retry handles it, the review row is cancelled.
  */
 export const security: Step = async (ctx, pkg) => {
   const { cfg, pool, project, signal } = ctx;
   const { wt } = await openWorkspace(ctx, pkg);
-  const review = await startReview(pool, pkg.id, counters(pkg).security + 1);
+  const review = await startReview(pool, pkg.id, {
+    round: counters(pkg).security + 1,
+    phase: 1,
+    type: 'SECURITY',
+  });
   try {
     const files = await changedFiles(wt, pkg.target_branch);
     const res = await ctx.runner.runSecurity(
@@ -44,7 +48,7 @@ export const security: Step = async (ctx, pkg) => {
       await finishReview(pool, review.id, 'PASSED', output.findings, artifacts);
       return transition(pool, {
         pkg,
-        to: 'AWAITING_INTEGRATION',
+        to: 'REVIEWING',
         workerId: cfg.workerId,
         reasonCode: 'SECURITY_PASSED',
         summary: output.findings.length
