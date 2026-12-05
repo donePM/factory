@@ -82,7 +82,14 @@ export async function restartOnTarget(
   opts: GitOptions = {},
 ): Promise<void> {
   await git(worktreePath, ['reset', '-q', '--hard', `refs/remotes/origin/${targetBranch}`], opts);
-  await git(worktreePath, ['merge', '--squash', '--no-verify', head], { ...opts, allowFail: true });
+  // merge needs a committer identity even with --squash; exit 1 means conflicts (expected), anything else is fatal.
+  const res = await git(worktreePath, [...FACTORY_IDENTITY, 'merge', '--squash', '--no-verify', head], {
+    ...opts,
+    allowFail: true,
+  });
+  if (res.exitCode !== 0 && res.exitCode !== 1) {
+    throw new Error(`squash restart failed (${res.exitCode}): ${res.stderr}`);
+  }
 }
 
 /** Files that still contain conflict markers. */
