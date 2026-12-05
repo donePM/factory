@@ -7,7 +7,7 @@ import { FACTORY_IDENTITY, type GitOptions, git } from './exec.ts';
  * Idempotent: an existing worktree is kept (with its commits); an existing package branch without a
  * worktree (crash between the two steps) is checked out again instead of being reset to the base.
  * A broken worktree (directory or registration lost) is rebuilt from its branch.
- * Never prunes: other workers share the bare repo, and prune can delete an entry mid `worktree add`.
+ * Callers hold the worktree lock of the project (see withWorktreeLock): removeWorktree prunes.
  */
 export async function ensureWorktree(
   barePath: string,
@@ -105,7 +105,11 @@ export async function branchDiff(worktreePath: string, targetBranch: string): Pr
   return (await git(worktreePath, ['diff', `refs/remotes/origin/${targetBranch}...HEAD`])).stdout;
 }
 
+/**
+ * Removes the worktree and prunes entries whose directory is gone (crash, manual delete). Only under
+ * the worktree lock: prune on the shared bare repo can delete an entry mid `worktree add`.
+ */
 export async function removeWorktree(barePath: string, worktreePath: string): Promise<void> {
-  // No prune here: it would race with `worktree add` of other workers on the same bare repo.
   await git(barePath, ['worktree', 'remove', '--force', worktreePath], { allowFail: true });
+  await git(barePath, ['worktree', 'prune']);
 }

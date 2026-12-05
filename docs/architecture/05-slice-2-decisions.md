@@ -63,3 +63,10 @@ Umfang von Slice 2: Pflicht-Gate `SECURITY_REVIEW` zwischen `VERIFYING_LOCAL` un
     `svelte-check` unterstützt TypeScript 7 noch nicht. `apps/ui` hat deshalb TypeScript 6 als eigene
     Dev-Abhängigkeit; `pnpm typecheck` ruft nach `tsc` (7) `svelte-check` (6) für die UI auf. Mit
     `svelte-check` für TS 7 entfällt die zweite Version.
+13. **Worktree-Bereinigung.** Nach `COMPLETED` entfernt der Worker den Worktree und ruft
+    `git worktree prune` auf, damit verwaiste Einträge (Absturz, manuell gelöschtes Verzeichnis) das
+    gemeinsame Bare-Repo nicht füllen. `prune` kann einen Eintrag mitten im `worktree add` eines anderen
+    Workers löschen, und `--expire` schützt davor nicht. Deshalb laufen `ensureWorktree` und
+    `removeWorktree` unter dem Advisory-Lock `worktrees:<projectId>` (`withWorktreeLock`), der über
+    alle Worker-Prozesse gilt. Abgebrochene, eskalierte und fehlgeschlagene Pakete behalten ihren
+    Worktree.

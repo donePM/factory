@@ -1,4 +1,20 @@
-import type { Db } from './pool.ts';
+import type { Db, Pool } from './pool.ts';
+
+/** Runs fn under a Postgres advisory lock, so workers in other processes or containers wait for it. */
+export async function withAdvisoryLock<T>(pool: Pool, key: string, fn: () => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let broken = false;
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
+    return await fn();
+  } finally {
+    // A failed unlock leaves the lock on the session: drop the connection instead of pooling it.
+    await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]).catch(() => {
+      broken = true;
+    });
+    client.release(broken);
+  }
+}
 
 /**
  * Serialises integration per (project, target branch). Succeeds when the lock is free, expired,
