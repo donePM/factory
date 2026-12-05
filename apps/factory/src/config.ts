@@ -37,7 +37,8 @@ export type WorkerConfig = {
 };
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
-  const e = WorkerEnvSchema.parse(env);
+  // Compose passes unset optional variables (`WORKER_ID: ${WORKER_ID:-}`) as empty strings.
+  const e = WorkerEnvSchema.parse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
   return {
     databaseUrl: e.DATABASE_URL,
     dataDir: e.FACTORY_DATA_DIR,
