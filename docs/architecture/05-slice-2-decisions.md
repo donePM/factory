@@ -59,6 +59,7 @@ Umfang von Slice 2: Pflicht-Gate `SECURITY_REVIEW` zwischen `VERIFYING_LOCAL` un
 11. **Container.** `docker/Dockerfile.ui` mountet `FACTORY_DATA_DIR` read-only. `git diff --numstat`
     vergleicht Commits und schreibt nicht in den Index; `safe.directory=*` erlaubt den Zugriff auf
     Worktrees einer anderen UID.
-12. **Typecheck.** Kit 3.5 erwartet TypeScript ≥ 7.1 als Peer, das Repo nutzt 7.0; `svelte-check`
-    unterstützt TypeScript 7 noch nicht. `apps/ui` ist deshalb nicht in `pnpm typecheck`; die CI baut
-    die UI (`pnpm ui:build`) und das Image.
+12. **Typecheck.** Kit 3.5 erwartet TypeScript `^6 || ^7.1` als Peer, das Repo nutzt 7.0, und
+    `svelte-check` unterstützt TypeScript 7 noch nicht. `apps/ui` hat deshalb TypeScript 6 als eigene
+    Dev-Abhängigkeit; `pnpm typecheck` ruft nach `tsc` (7) `svelte-check` (6) für die UI auf. Mit
+    `svelte-check` für TS 7 entfällt die zweite Version.

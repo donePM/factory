@@ -4,7 +4,7 @@ Software Factory (donePM). Verbindliche Doku: `docs/architecture/01–05`; bei W
 
 ## Befehle
 
-- `pnpm lint` (Biome), `pnpm format`, `pnpm typecheck` (tsc 7, nur Prüfung), `pnpm test` (Vitest)
+- `pnpm lint` (Biome), `pnpm format`, `pnpm typecheck` (tsc 7, dazu svelte-check mit TS 6 für `apps/ui`), `pnpm test` (Vitest)
 - Tests brauchen Postgres: `docker compose up -d postgres`
 - CLI: `pnpm factory <befehl>` mit `DATABASE_URL`
 

@@ -9,7 +9,7 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && pnpm --filter @factory/ui check",
     "test": "vitest run",
     "factory": "node apps/factory/src/cli/main.ts",
     "ui:dev": "pnpm --filter @factory/ui dev",
