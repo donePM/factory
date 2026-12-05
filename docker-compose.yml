@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: factory-postgres
+    environment:
+      POSTGRES_DB: software_factory
+      POSTGRES_USER: factory
+      POSTGRES_PASSWORD: ${FACTORY_DB_PASSWORD:-factory_dev_password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - factory_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d software_factory"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  factory-ui:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ui
+    container_name: factory-ui
+    environment:
+      DATABASE_URL: postgres://factory:${FACTORY_DB_PASSWORD:-factory_dev_password}@postgres:5432/software_factory
+      FACTORY_WORKSPACES_ROOT: /var/factory
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - factory_git_data:/var/factory:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  factory-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.worker
+    container_name: factory-worker
+    environment:
+      WORKER_ID: worker-local-1
+      DATABASE_URL: postgres://factory:${FACTORY_DB_PASSWORD:-factory_dev_password}@postgres:5432/software_factory
+      FACTORY_REPOS_DIR: /var/factory/repos
+      FACTORY_WORKTREES_DIR: /var/factory/worktrees
+      LEASE_DURATION_SECONDS: "600"
+      GIT_AUTHOR_NAME: "Software Factory"
+      GIT_AUTHOR_EMAIL: "factory@local.invalid"
+      GIT_COMMITTER_NAME: "Software Factory"
+      GIT_COMMITTER_EMAIL: "factory@local.invalid"
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    volumes:
+      - factory_git_data:/var/factory
+      - ${HOST_LOCAL_REMOTES_DIR:-./.local-remotes}:/remotes
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  factory_pg_data:
+  factory_git_data:
