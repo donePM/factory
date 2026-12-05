@@ -18,7 +18,7 @@ import { findProject, insertProject } from '../db/projects.ts';
 import { createManualItem } from '../db/work-items.ts';
 import { createRunner } from '../runner/index.ts';
 import { runWorker } from '../worker/run.ts';
-import { approvePackage, cancelPackage, retryPackage } from './actions.ts';
+import { approvePackage, cancelPackage, resetPackage, retryPackage } from './actions.ts';
 
 const actor = () => `cli:${userInfo().username}`;
 const readJson = async (path?: string): Promise<unknown> =>
@@ -151,6 +151,19 @@ program
   .option('--note <text>', 'hint for the next coder run')
   .action((id: string, o: { note?: string }) =>
     withPool(async (pool) => console.log(line(await retryPackage(pool, id, actor(), o.note)))),
+  );
+program
+  .command('reset <id>')
+  .description('send an open package back to READY (fresh branch) or IMPLEMENTING (keep branch)')
+  .requiredOption('--to <state>', 'ready | implementing')
+  .option('--note <text>', 'hint for the next coder run')
+  .action((id: string, o: { to: string; note?: string }) =>
+    withPool(async (pool) => {
+      const to = o.to.toUpperCase();
+      if (to !== 'READY' && to !== 'IMPLEMENTING')
+        throw new HumanActionError('--to must be ready or implementing');
+      console.log(line(await resetPackage(pool, id, actor(), to, o.note)));
+    }),
   );
 program
   .command('cancel <id>')

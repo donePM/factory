@@ -2,6 +2,8 @@ import {
   type AttemptCounters,
   AttemptCountersSchema,
   assertTransition,
+  canReset,
+  IllegalTransitionError,
   isWorkerState,
   type PackageState,
   type ReasonCode,
@@ -230,7 +232,7 @@ export class HumanActionError extends Error {
 }
 
 /**
- * Human-triggered change (approve, retry, cancel). Not lease-fenced: it changes the state under a
+ * Human-triggered change (approve, retry, reset, cancel). Not lease-fenced: it changes the state under a
  * running worker, whose next fenced write then fails with LeaseLostError.
  */
 export async function humanTransition(
@@ -244,6 +246,8 @@ export async function humanTransition(
     summary: string;
     context?: unknown;
     patch?: PackagePatch;
+    /** Human reset: checks canReset instead of the normal edges. */
+    reset?: boolean;
   },
 ): Promise<PackageRow> {
   return withTx(pool, async (client) => {
@@ -256,7 +260,8 @@ export async function humanTransition(
     if (!input.from.includes(pkg.state)) {
       throw new HumanActionError(`package is ${pkg.state}, expected one of ${input.from.join(', ')}`);
     }
-    assertTransition(pkg.state, input.to);
+    if (!input.reset) assertTransition(pkg.state, input.to);
+    else if (!canReset(pkg.state, input.to)) throw new IllegalTransitionError(pkg.state, input.to);
     const patch = patchSql(input.patch ?? {}, 3);
     const { rows } = await client.query<PackageRow>(
       `UPDATE execution_packages

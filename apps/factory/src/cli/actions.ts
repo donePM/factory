@@ -1,5 +1,11 @@
 import { existsSync } from 'node:fs';
-import { AttemptCountersSchema, PACKAGE_STATES, type PackageState, TERMINAL_STATES } from '@factory/core';
+import {
+  AttemptCountersSchema,
+  PACKAGE_STATES,
+  type PackageState,
+  type ResetTarget,
+  TERMINAL_STATES,
+} from '@factory/core';
 import type pg from 'pg';
 import { findPackage, HumanActionError, humanTransition, type PackageRow } from '../db/packages.ts';
 
@@ -49,6 +55,42 @@ export async function retryPackage(
     patch: keep
       ? { attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }), started_at: new Date() }
       : { attempt_counters_json: AttemptCountersSchema.parse({}) },
+  });
+}
+
+/**
+ * Any open state → READY (fresh start: the ready step resets the branch to the target, counters cleared)
+ * or IMPLEMENTING (keeps the branch, fresh budgets, the note goes to the next coder run).
+ */
+export async function resetPackage(
+  pool: pg.Pool,
+  idOrPrefix: string,
+  actor: string,
+  to: ResetTarget,
+  note?: string,
+): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  if (to === 'IMPLEMENTING' && pkg.branch_name === null) {
+    throw new HumanActionError('package has no branch yet, reset it to READY');
+  }
+  const summary = note ?? `reset to ${to} by ${actor}`;
+  const open = PACKAGE_STATES.filter((s: PackageState) => !TERMINAL_STATES.includes(s));
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: open,
+    to,
+    actor,
+    reasonCode: 'HUMAN_RESET',
+    summary,
+    context: { reason_code: 'HUMAN_RESET', summary },
+    reset: true,
+    patch: {
+      attempt_counters_json: AttemptCountersSchema.parse(to === 'IMPLEMENTING' ? { implement: 1 } : {}),
+      ...(to === 'IMPLEMENTING' ? { started_at: new Date() } : {}),
+      approved_at: null,
+      approved_by: null,
+      escalation_context_json: null,
+    },
   });
 }
 

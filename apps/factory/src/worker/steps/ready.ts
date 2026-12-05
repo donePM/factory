@@ -1,5 +1,6 @@
 import { scopesOverlap } from '@factory/core';
 import { activePackages, defer } from '../../db/packages.ts';
+import { git } from '../../git/exec.ts';
 import type { Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
@@ -8,6 +9,8 @@ import { openWorkspace } from '../workspace.ts';
 export const ready: Step = async (ctx, pkg) => {
   const { cfg, project, pool } = ctx;
   const { wt, branch } = await openWorkspace(ctx, pkg, { fetch: true });
+  // READY always starts from the target: a no-op for new packages, drops old commits after a reset/retry.
+  await git(wt, ['reset', '--hard', `refs/remotes/origin/${pkg.target_branch}`], { signal: ctx.signal });
 
   // Check and start under a per-project lock, so two workers cannot start overlapping packages at once.
   const client = await pool.connect();

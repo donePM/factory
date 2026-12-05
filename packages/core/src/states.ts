@@ -81,3 +81,12 @@ export function assertTransition(from: PackageState, to: PackageState): void {
 export function isWorkerState(state: PackageState): state is WorkerState {
   return (WORKER_STATES as readonly PackageState[]).includes(state);
 }
+
+/** Targets of the human "reset to state" action (decision Slice 2): restart fresh or continue the branch. */
+export const RESET_TARGETS = ['READY', 'IMPLEMENTING'] as const satisfies readonly PackageState[];
+export type ResetTarget = (typeof RESET_TARGETS)[number];
+
+/** A reset bypasses the normal edges on purpose: any non-terminal state may go back to a reset target. */
+export function canReset(from: PackageState, to: PackageState): boolean {
+  return !TERMINAL_STATES.includes(from) && (RESET_TARGETS as readonly PackageState[]).includes(to);
+}

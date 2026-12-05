@@ -44,6 +44,11 @@ export async function findProject(db: Db, idOrSlug: string): Promise<ProjectRow 
   return rows[0] ?? null;
 }
 
+export async function listProjects(db: Db): Promise<ProjectRow[]> {
+  const { rows } = await db.query<ProjectRow>('SELECT * FROM projects ORDER BY slug');
+  return rows;
+}
+
 /** Parses commands and policy; throws a ZodError when the stored JSON is invalid. */
 export function hydrateProject(row: ProjectRow): Project {
   return { ...row, commands: parseCommands(row.commands_json), policy: parsePolicy(row.policy_json) };
