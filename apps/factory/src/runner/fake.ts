@@ -1,0 +1,59 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { AgentRunner, CoderInput, RunOptions, RunResult } from './types.ts';
+
+/** What the fake agent does in one run: write (string) or delete (null) files, or fail. */
+export type FakeStep = {
+  files?: Record<string, string | null>;
+  summary?: string;
+  fail?: string;
+  delayMs?: number;
+};
+export type FakeScript = (input: CoderInput) => FakeStep | Promise<FakeStep>;
+
+const FILE_BLOCK = /```file:([^\n`]+)\n([\s\S]*?)```/g;
+
+/** Default script: work item bodies carry the change as ```file:<path> blocks (CLI smoke tests without an LLM). */
+export const filesFromWorkItems: FakeScript = (input) => {
+  const files: Record<string, string> = {};
+  for (const w of input.workItems)
+    for (const m of w.body.matchAll(FILE_BLOCK)) files[(m[1] ?? '').trim()] = m[2] ?? '';
+  return { files };
+};
+
+/** Deterministic runner for tests and local runs: no network, no tokens. */
+export class FakeRunner implements AgentRunner {
+  readonly name = 'fake';
+  readonly calls: CoderInput[] = [];
+  readonly #script: FakeScript;
+
+  constructor(script: FakeScript = filesFromWorkItems) {
+    this.#script = script;
+  }
+
+  async runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
+    this.calls.push(input);
+    const step = await this.#script(input);
+    if (step.delayMs) await sleep(step.delayMs, undefined, { signal: opts.signal });
+    if (step.fail) return { ok: false, error: step.fail, log: `fake: ${step.fail}` };
+    const changed: string[] = [];
+    for (const [path, content] of Object.entries(step.files ?? {})) {
+      const abs = resolve(opts.cwd, path);
+      if (relative(opts.cwd, abs).startsWith('..'))
+        throw new Error(`fake script path escapes worktree: ${path}`);
+      if (content === null) await rm(abs, { force: true });
+      else {
+        await mkdir(dirname(abs), { recursive: true });
+        await writeFile(abs, content);
+      }
+      changed.push(path);
+    }
+    const summary = step.summary ?? `fake attempt ${input.attempt}`;
+    return {
+      ok: true,
+      output: { summary, changed_files: changed, notes: '' },
+      log: `fake: ${summary}\n${changed.join('\n')}`,
+    };
+  }
+}
