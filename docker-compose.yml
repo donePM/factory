@@ -26,6 +26,9 @@ services:
     environment:
       DATABASE_URL: postgres://factory:${FACTORY_DB_PASSWORD:-factory_dev_password}@postgres:5432/software_factory
       FACTORY_DATA_DIR: ${FACTORY_DATA_DIR:?set FACTORY_DATA_DIR in .env}
+      # CSRF: form POSTs must come from this origin. Change both when you change the port.
+      ORIGIN: http://127.0.0.1:8080
+      FACTORY_UI_ACTOR: ${FACTORY_UI_ACTOR:-local}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
