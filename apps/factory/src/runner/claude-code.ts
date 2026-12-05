@@ -97,7 +97,8 @@ export class ClaudeCodeRunner implements AgentRunner {
     const deadline = Date.now() + opts.timeoutMs;
     const extra = [
       '--json-schema',
-      JSON.stringify(z.toJSONSchema(kind.schema, { io: 'input' })),
+      // The CLI validates against draft-07 and rejects the 2020-12 meta-schema.
+      JSON.stringify(z.toJSONSchema(kind.schema, { io: 'input', target: 'draft-7' })),
       ...kind.tools,
     ];
     const first = await this.#invoke(['-p', prompt, ...extra], opts, deadline);
