@@ -1,0 +1,84 @@
+import { z } from 'zod';
+
+/** Coder output (doc 03 §3, IMPLEMENTING). */
+export const CoderOutputSchema = z.object({
+  summary: z.string().min(1),
+  changed_files: z.array(z.string()),
+  notes: z.string().default(''),
+});
+export type CoderOutput = z.infer<typeof CoderOutputSchema>;
+
+/** Planner output (doc 03 §3, PLANNING) – Slice 2+. */
+export const PlannerOutputSchema = z.object({
+  plan_markdown: z.string().min(1),
+  estimated_files: z.array(z.string()),
+  ux_relevant: z.boolean(),
+  split_recommendations: z.array(z.unknown()),
+});
+export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;
+
+/** Security gate output (doc 03 §3, SECURITY_REVIEW) – Slice 2. */
+export const SecurityOutputSchema = z.object({
+  decision: z.enum(['PASS', 'FAIL']),
+  findings: z.array(
+    z.object({
+      severity: z.enum(['CRITICAL', 'HIGH', 'MEDIUM']),
+      file: z.string(),
+      line: z.number().int().nonnegative(),
+      category: z.string(),
+      fix_hint: z.string(),
+    }),
+  ),
+});
+export type SecurityOutput = z.infer<typeof SecurityOutputSchema>;
+
+/** Domain reviewer output (doc 03 §3, REVIEWING) – Slice 3. */
+export const ReviewerOutputSchema = z.object({
+  decision: z.enum(['PASSED', 'CHANGES_REQUESTED']),
+  findings: z.array(
+    z.object({
+      file: z.string(),
+      wcag_criterion: z.string().optional(),
+      description: z.string(),
+      fix_hint: z.string(),
+    }),
+  ),
+});
+export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
+
+/** Why a package went back to IMPLEMENTING or stopped – stored as state_transitions.reason_code. */
+export const REASON_CODES = [
+  'CLAIMED_FROM_READY',
+  'WORKTREE_READY',
+  'AGENT_DONE',
+  'AGENT_FAILED',
+  'NO_CHANGES',
+  'VERIFY_PASSED',
+  'VERIFY_FAILED',
+  'LOCK_ACQUIRED',
+  'REBASE_CONFLICT',
+  'POST_REBASE_CHECK_FAILED',
+  'TARGET_MOVED',
+  'MERGED',
+  'NEEDS_APPROVAL',
+  'HUMAN_APPROVED',
+  'HUMAN_RETRY',
+  'HUMAN_CANCELLED',
+  'BUDGET_EXHAUSTED',
+  'PACKAGE_TIMEOUT',
+  'CONFIG_INVALID',
+  'INFRA_ERROR',
+] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
+
+/** The re-loop context a coder reads on its next attempt (doc 03 §2.4). */
+export const ReloopContextSchema = z.object({
+  reason_code: z.enum(REASON_CODES),
+  summary: z.string(),
+  log_tail: z.string().optional(),
+  log_path: z.string().optional(),
+  conflicted_files: z.array(z.string()).optional(),
+  conflict_diff: z.string().optional(),
+  findings: z.array(z.unknown()).optional(),
+});
+export type ReloopContext = z.infer<typeof ReloopContextSchema>;
