@@ -1,5 +1,7 @@
 /** What the web UI may use: read models plus the human actions the CLI offers. */
+export { IllegalTransitionError, RESET_TARGETS, TERMINAL_STATES } from '@factory/core';
 export { approvePackage, cancelPackage, resetPackage, retryPackage } from './cli/actions.ts';
+export { databaseUrl } from './config.ts';
 export {
   findPackage,
   HumanActionError,

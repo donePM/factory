@@ -6,3 +6,5 @@ coverage/
 .factory-data/
 .local-remotes/
 *.tsbuildinfo
+.svelte-kit/
+apps/ui/build/
