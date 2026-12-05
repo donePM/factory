@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
+import { userInfo } from 'node:os';
+import { Command } from 'commander';
+import pino from 'pino';
+import { ZodError } from 'zod';
+import { databaseUrl, loadWorkerConfig } from '../config.ts';
+import { migrate } from '../db/migrate.ts';
+import {
+  findPackage,
+  HumanActionError,
+  listPackages,
+  listTransitions,
+  type PackageRow,
+} from '../db/packages.ts';
+import { createPool } from '../db/pool.ts';
+import { findProject, insertProject } from '../db/projects.ts';
+import { createManualItem } from '../db/work-items.ts';
+import { createRunner } from '../runner/index.ts';
+import { runWorker } from '../worker/run.ts';
+import { approvePackage, cancelPackage, retryPackage } from './actions.ts';
+
+const actor = () => `cli:${userInfo().username}`;
+const readJson = async (path?: string): Promise<unknown> =>
+  path ? JSON.parse(await readFile(path, 'utf8')) : {};
+
+/** Opens a pool for one command and always closes it. */
+async function withPool<T>(fn: (pool: ReturnType<typeof createPool>) => Promise<T>): Promise<T> {
+  const pool = createPool(databaseUrl(), 2);
+  try {
+    return await fn(pool);
+  } finally {
+    await pool.end();
+  }
+}
+
+const line = (p: PackageRow) =>
+  [p.id.slice(0, 8), p.state.padEnd(24), p.loop_type.padEnd(12), p.title].join('  ');
+
+const program = new Command('factory').description('donePM software factory');
+
+program
+  .command('migrate')
+  .description('apply pending database migrations')
+  .action(() =>
+    withPool(async (pool) => {
+      const applied = await migrate(pool);
+      console.log(applied.length ? `applied: ${applied.join(', ')}` : 'up to date');
+    }),
+  );
+
+const project = program.command('project').description('manage projects');
+project
+  .command('add')
+  .requiredOption('--slug <slug>')
+  .requiredOption('--name <name>')
+  .requiredOption('--repo <url>', 'git URL the worker clones and pushes to')
+  .option('--branch <branch>', 'target branch', 'main')
+  .option('--commands <file>', 'commands_json file')
+  .option('--policy <file>', 'policy_json file')
+  .action(
+    (o: { slug: string; name: string; repo: string; branch: string; commands?: string; policy?: string }) =>
+      withPool(async (pool) => {
+        const row = await insertProject(pool, {
+          slug: o.slug,
+          name: o.name,
+          repoUrl: o.repo,
+          defaultBranch: o.branch,
+          commands: await readJson(o.commands),
+          policy: await readJson(o.policy),
+        });
+        console.log(`project ${row.slug} ${row.id}`);
+      }),
+  );
+
+const item = program.command('item').description('manage work items');
+item
+  .command('add')
+  .description('create a manual work item and its SMALL_TASK package')
+  .requiredOption('--project <slug>')
+  .requiredOption('--title <title>')
+  .option('--body <markdown>')
+  .option('--body-file <file>')
+  .option('--scope <glob...>', 'scope hints (globs)', [])
+  .option('--depends-on <package>', 'package id or prefix that must complete first')
+  .action(
+    (o: {
+      project: string;
+      title: string;
+      body?: string;
+      bodyFile?: string;
+      scope: string[];
+      dependsOn?: string;
+    }) =>
+      withPool(async (pool) => {
+        const proj = await findProject(pool, o.project);
+        if (!proj) throw new HumanActionError(`project ${o.project} not found`);
+        const body = o.bodyFile ? await readFile(o.bodyFile, 'utf8') : (o.body ?? '');
+        let dependsOn: string | undefined;
+        if (o.dependsOn) {
+          const dep = await findPackage(pool, o.dependsOn);
+          if (!dep) throw new HumanActionError(`package ${o.dependsOn} not found`);
+          dependsOn = dep.id;
+        }
+        const { pkg } = await createManualItem(pool, proj, {
+          title: o.title,
+          body,
+          scopeHints: o.scope,
+          ...(dependsOn ? { dependsOn } : {}),
+        });
+        console.log(line(pkg));
+      }),
+  );
+
+const pkgCmd = program.command('package').description('inspect packages');
+pkgCmd
+  .command('list')
+  .option('--project <slug>')
+  .action((o: { project?: string }) =>
+    withPool(async (pool) => {
+      const proj = o.project ? await findProject(pool, o.project) : null;
+      if (o.project && !proj) throw new HumanActionError(`project ${o.project} not found`);
+      for (const p of await listPackages(pool, proj?.id)) console.log(line(p));
+    }),
+  );
+pkgCmd
+  .command('show <id>')
+  .description('package details and its transition history')
+  .action((id: string) =>
+    withPool(async (pool) => {
+      const p = await findPackage(pool, id);
+      if (!p) throw new HumanActionError(`package ${id} not found`);
+      console.log(JSON.stringify(p, null, 2));
+      for (const t of await listTransitions(pool, p.id)) {
+        console.log(
+          `${t.created_at.toISOString()}  ${t.from_state ?? '-'} → ${t.to_state}  ${t.reason_code}  ${t.actor}  ${t.summary ?? ''}`,
+        );
+      }
+    }),
+  );
+
+program
+  .command('approve <id>')
+  .description('approve a package waiting for a human; the worker then merges it')
+  .action((id: string) =>
+    withPool(async (pool) => console.log(line(await approvePackage(pool, id, actor())))),
+  );
+program
+  .command('retry <id>')
+  .description('give an escalated package fresh budgets')
+  .option('--note <text>', 'hint for the next coder run')
+  .action((id: string, o: { note?: string }) =>
+    withPool(async (pool) => console.log(line(await retryPackage(pool, id, actor(), o.note)))),
+  );
+program
+  .command('cancel <id>')
+  .action((id: string) =>
+    withPool(async (pool) => console.log(line(await cancelPackage(pool, id, actor())))),
+  );
+
+program
+  .command('worker')
+  .description('run the worker loop until SIGTERM/SIGINT')
+  .action(async () => {
+    const cfg = loadWorkerConfig();
+    const log = pino({ base: { worker: cfg.workerId } });
+    const pool = createPool(cfg.databaseUrl, 4);
+    const stop = new AbortController();
+    for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => stop.abort());
+    try {
+      await runWorker(
+        { pool, cfg, log, runner: createRunner(cfg.runner, cfg.model ? { model: cfg.model } : {}) },
+        stop.signal,
+      );
+    } finally {
+      await pool.end();
+    }
+  });
+
+try {
+  await program.parseAsync();
+} catch (err) {
+  if (err instanceof HumanActionError) console.error(err.message);
+  else if (err instanceof ZodError)
+    console.error(err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n'));
+  else throw err;
+  process.exitCode = 1;
+}

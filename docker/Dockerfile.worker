@@ -1,0 +1,35 @@
+# Worker + CLI image. Runs TypeScript directly (Node type stripping), no build step.
+FROM node:26-bookworm-slim
+
+# Toolchain for the projects' commands_json. WITH_PHP=0 builds a slim image for JS-only projects.
+ARG WITH_PHP=1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates openssh-client tini \
+ && if [ "$WITH_PHP" = "1" ]; then \
+      apt-get install -y --no-install-recommends php-cli php-xml php-mbstring php-curl php-zip php-sqlite3 unzip; \
+    fi \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+RUN npm install -g pnpm@12.26.0 @anthropic-ai/claude-code && npm cache clean --force
+
+# Push credentials for GitHub remotes come from GITHUB_TOKEN. The agent and the verify commands run
+# with an env allowlist without GITHUB_TOKEN (decision 3), so the helper gives them nothing.
+RUN git config --system credential.https://github.com.helper \
+    '!f() { test -n "$GITHUB_TOKEN" && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
+
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/core/package.json packages/core/
+COPY apps/factory/package.json apps/factory/
+RUN pnpm install --frozen-lockfile --prod
+COPY db db
+COPY packages/core/src packages/core/src
+COPY apps/factory/src apps/factory/src
+RUN ln -s /app/apps/factory/src/cli/main.ts /usr/local/bin/factory
+
+# Claude Code refuses to skip permissions as root.
+USER node
+ENV HOME=/home/node
+ENTRYPOINT ["tini", "--"]
+CMD ["factory", "worker"]

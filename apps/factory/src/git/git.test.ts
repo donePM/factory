@@ -1,0 +1,136 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRemote } from '../../test/helpers/git.ts';
+import { ensureBareRepo, fetchOrigin, revParse } from './bare-repo.ts';
+import { git } from './exec.ts';
+import { ffPush, filesWithConflictMarkers, pushBranch, rebaseOnto, restartOnTarget } from './integrate.ts';
+import { changedFiles, commitAll, ensureWorktree, removeWorktree, resetWorktree } from './worktree.ts';
+
+describe('git layer', () => {
+  let remote: Awaited<ReturnType<typeof createRemote>>;
+  let bare: string;
+  let wt: string;
+
+  beforeEach(async () => {
+    remote = await createRemote({ 'README.md': '# demo\n', 'src/app.txt': 'one\n' });
+    bare = join(remote.root, 'data/repos/demo.git');
+    wt = join(remote.root, 'data/worktrees/demo/pkg-1');
+    await ensureBareRepo(remote.url, bare);
+    await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
+  });
+  afterEach(() => remote.cleanup());
+
+  const edit = (path: string, content: string) =>
+    mkdir(join(wt, path, '..'), { recursive: true }).then(() => writeFile(join(wt, path), content));
+
+  it('mirrors the remote without local branch heads and creates the package branch from the target', async () => {
+    expect(await revParse(bare, 'refs/remotes/origin/main')).toBe(await remote.head('main'));
+    expect(await revParse(bare, 'refs/heads/main')).toBeNull();
+    expect((await git(wt, ['branch', '--show-current'])).stdout).toBe('factory/pkg-1');
+    await ensureBareRepo(remote.url, bare); // idempotent
+  });
+
+  it('keeps an existing worktree and re-attaches an orphaned branch with its commits', async () => {
+    await edit('src/app.txt', 'two\n');
+    const sha = await commitAll(wt, 'change');
+    await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
+    expect(await revParse(wt, 'HEAD')).toBe(sha);
+    await removeWorktree(bare, wt);
+    await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
+    expect(await revParse(wt, 'HEAD')).toBe(sha);
+  });
+
+  it('resets leftovers, commits only real changes and lists changed files', async () => {
+    await edit('junk.txt', 'x');
+    await edit('src/app.txt', 'dirty\n');
+    await resetWorktree(wt);
+    expect(await readFile(join(wt, 'src/app.txt'), 'utf8')).toBe('one\n');
+    expect(await commitAll(wt, 'nothing')).toBeNull();
+    await edit('database/migrations/001.sql', 'create table x();');
+    expect(await commitAll(wt, 'add migration')).toMatch(/^[0-9a-f]{40}$/);
+    expect(await changedFiles(wt, 'main')).toEqual(['database/migrations/001.sql']);
+  });
+
+  it('ignores repository hooks in worker commits', async () => {
+    await git(wt, ['config', 'core.hooksPath', '.hooks']);
+    await edit('.hooks/pre-commit', '#!/bin/sh\nexit 1\n');
+    await git(wt, ['update-index', '--add', '--chmod=+x', '.hooks/pre-commit'], { allowFail: true });
+    expect(await commitAll(wt, 'with hook')).not.toBeNull();
+  });
+
+  it('rebases cleanly, pushes the branch with lease and fast-forwards the target', async () => {
+    await edit('src/new.txt', 'new\n');
+    await commitAll(wt, 'feature');
+    await remote.pushCommit({ 'docs.md': 'docs\n' }, 'human change');
+    await fetchOrigin(bare);
+    expect(await rebaseOnto(wt, 'main')).toEqual({ ok: true });
+    await pushBranch(wt, 'factory/pkg-1');
+    expect(await remote.head('factory/pkg-1')).toBe(await revParse(wt, 'HEAD'));
+    // A rewritten branch (after another rebase) is pushed over our own previous push.
+    await git(wt, [
+      '-c',
+      'user.name=x',
+      '-c',
+      'user.email=x@x',
+      'commit',
+      '--amend',
+      '-q',
+      '-m',
+      'feature v2',
+    ]);
+    await pushBranch(wt, 'factory/pkg-1');
+    expect(await remote.head('factory/pkg-1')).toBe(await revParse(wt, 'HEAD'));
+
+    expect(await ffPush(wt, 'main')).toEqual({ ok: true });
+    expect(await remote.head('main')).toBe(await revParse(wt, 'HEAD'));
+    expect(await remote.show('main', 'src/new.txt')).toBe('new');
+    expect(await ffPush(wt, 'main')).toEqual({ ok: true }); // repeatable
+  });
+
+  it('refuses to overwrite a package branch someone else pushed to', async () => {
+    await edit('a.txt', 'a');
+    await commitAll(wt, 'a');
+    await pushBranch(wt, 'factory/pkg-1');
+    await remote.pushCommit({ 'b.txt': 'b' }, 'foreign', 'factory/pkg-1');
+    await git(wt, ['-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '--amend', '-q', '-m', 'a2']);
+    await expect(pushBranch(wt, 'factory/pkg-1')).rejects.toThrow(/stale info|rejected/);
+  });
+
+  it('reports a moved target as rejected instead of overwriting it', async () => {
+    await edit('a.txt', 'a');
+    await commitAll(wt, 'a');
+    await remote.pushCommit({ 'b.txt': 'b' }, 'human change');
+    expect(await ffPush(wt, 'main')).toEqual({ ok: false, reason: 'rejected' });
+  });
+
+  it('collects conflict context and aborts the rebase', async () => {
+    await edit('src/app.txt', 'ours\n');
+    await commitAll(wt, 'ours');
+    await remote.pushCommit({ 'src/app.txt': 'theirs\n' }, 'theirs');
+    await fetchOrigin(bare);
+    const res = await rebaseOnto(wt, 'main');
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.conflictedFiles).toEqual(['src/app.txt']);
+    expect(res.conflictDiff).toContain('<<<<<<<');
+    expect((await git(wt, ['status', '--porcelain'])).stdout).toBe('');
+    expect(await readFile(join(wt, 'src/app.txt'), 'utf8')).toBe('ours\n');
+  });
+
+  it('re-applies a conflicting branch on the new target with markers left in place', async () => {
+    await edit('src/app.txt', 'ours\n');
+    await edit('src/other.txt', 'kept\n');
+    const head = (await commitAll(wt, 'ours')) as string;
+    await remote.pushCommit({ 'src/app.txt': 'theirs\n' }, 'theirs');
+    await fetchOrigin(bare);
+    await restartOnTarget(wt, 'main', head);
+    expect(await revParse(wt, 'HEAD')).toBe(await remote.head('main'));
+    expect(await readFile(join(wt, 'src/other.txt'), 'utf8')).toBe('kept\n');
+    expect(await filesWithConflictMarkers(wt, ['src/app.txt', 'src/other.txt'])).toEqual(['src/app.txt']);
+    await edit('src/app.txt', 'merged\n');
+    expect(await filesWithConflictMarkers(wt, ['src/app.txt'])).toEqual([]);
+    await commitAll(wt, 'resolved');
+    expect(await rebaseOnto(wt, 'main')).toEqual({ ok: true });
+  });
+});
