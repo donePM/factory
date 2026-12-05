@@ -208,7 +208,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     const w2 = workerDeps(pool, env.dataDir, undefined, { workerId: 'w2' });
     const settled = async () =>
       (await stateOf(pool, p1.id)) === 'COMPLETED' && (await stateOf(pool, p2.id)) === 'COMPLETED';
-    await Promise.all([runUntil(w1, settled), runUntil(w2, settled)]);
+    const ids = [p1.id, p2.id];
+    await Promise.all([runUntil(w1, settled, ids), runUntil(w2, settled, ids)]);
 
     expect(await env.remote.show('main', 'a/file.txt')).toBe('a');
     expect(await env.remote.show('main', 'b/file.txt')).toBe('b');

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRemote } from '../../test/helpers/git.ts';
@@ -46,6 +46,26 @@ describe('git layer', () => {
     await removeWorktree(bare, wt);
     await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
     expect(await revParse(wt, 'HEAD')).toBe(sha);
+  });
+
+  it('rebuilds a broken worktree from its branch and leaves other worktrees alone', async () => {
+    await edit('src/app.txt', 'two\n');
+    const sha = await commitAll(wt, 'change');
+    // Directory gone, registration left (crash or manual delete).
+    await rm(wt, { recursive: true, force: true });
+    await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
+    expect(await revParse(wt, 'HEAD')).toBe(sha);
+    // Registration gone, directory left: git calls it "not a git repository".
+    await rm(join(bare, 'worktrees/pkg-1'), { recursive: true, force: true });
+    await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
+    await resetWorktree(wt);
+    expect(await revParse(wt, 'HEAD')).toBe(sha);
+    // Removing one worktree must not prune another worker's entry (e.g. one mid `worktree add`).
+    const other = join(wt, '../pkg-2');
+    await ensureWorktree(bare, other, 'factory/pkg-2', 'main');
+    await rm(other, { recursive: true, force: true });
+    await removeWorktree(bare, wt);
+    expect(await readdir(join(bare, 'worktrees'))).toEqual(['pkg-2']);
   });
 
   it('resets leftovers, commits only real changes and lists changed files', async () => {
