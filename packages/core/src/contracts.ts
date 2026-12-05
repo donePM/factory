@@ -48,6 +48,7 @@ export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 
 /** Why a package went back to IMPLEMENTING or stopped – stored as state_transitions.reason_code. */
 export const REASON_CODES = [
+  'CREATED',
   'CLAIMED_FROM_READY',
   'WORKTREE_READY',
   'AGENT_DONE',
