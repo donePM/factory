@@ -15,17 +15,24 @@ export type ReviewRow = {
   completed_at: Date | null;
 };
 
-/** Starts a security review round; a RUNNING row left by a crashed run is cancelled first. */
-export async function startReview(db: Db, packageId: string, round: number): Promise<ReviewRow> {
+/**
+ * Starts one reviewer's round; a RUNNING row of the same phase and type left by a crashed run is
+ * cancelled first. Reviewers of one phase run in parallel, so other types stay untouched.
+ */
+export async function startReview(
+  db: Db,
+  packageId: string,
+  r: { round: number; phase: 1 | 2; type: ReviewRow['reviewer_type'] },
+): Promise<ReviewRow> {
   await db.query(
     `UPDATE package_reviews SET status = 'CANCELLED', completed_at = now()
-      WHERE package_id = $1 AND status = 'RUNNING'`,
-    [packageId],
+      WHERE package_id = $1 AND status = 'RUNNING' AND gate_phase = $2 AND reviewer_type = $3`,
+    [packageId, r.phase, r.type],
   );
   const { rows } = await db.query<ReviewRow>(
     `INSERT INTO package_reviews (package_id, review_round, gate_phase, reviewer_type, status)
-     VALUES ($1, $2, 1, 'SECURITY', 'RUNNING') RETURNING *`,
-    [packageId, round],
+     VALUES ($1, $2, $3, $4, 'RUNNING') RETURNING *`,
+    [packageId, r.round, r.phase, r.type],
   );
   return rows[0] as ReviewRow;
 }

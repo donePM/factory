@@ -6,6 +6,7 @@ import pino from 'pino';
 import { ZodError } from 'zod';
 import { databaseUrl, loadWorkerConfig } from '../config.ts';
 import { migrate } from '../db/migrate.ts';
+import { listOutbox, type OutboxStatus } from '../db/outbox.ts';
 import {
   findPackage,
   HumanActionError,
@@ -15,6 +16,7 @@ import {
 } from '../db/packages.ts';
 import { createPool } from '../db/pool.ts';
 import { findProject, insertProject } from '../db/projects.ts';
+import { addSource, listSources, SOURCE_TYPES, type SourceType } from '../db/sources.ts';
 import { createManualItem } from '../db/work-items.ts';
 import { createRunner } from '../runner/index.ts';
 import { runWorker } from '../worker/run.ts';
@@ -112,6 +114,77 @@ item
       }),
   );
 
+const source = program.command('source').description('manage ingest sources (GitHub, Jira)');
+source
+  .command('add')
+  .description(
+    'poll a GitHub repo or Jira project; credentials come from the worker env, never from --config',
+  )
+  .requiredOption('--project <slug>')
+  .requiredOption('--type <type>', SOURCE_TYPES.join(' | '))
+  .option('--config <json>', 'github: {"repo":"owner/name"}; jira: {"project_key":"KEY","jql":"..."}')
+  .option('--ownership <json>', '{"allowed_assignees":[],"required_labels":[],"excluded_labels":[]}')
+  .action((o: { project: string; type: string; config?: string; ownership?: string }) =>
+    withPool(async (pool) => {
+      const proj = await findProject(pool, o.project);
+      if (!proj) throw new HumanActionError(`project ${o.project} not found`);
+      if (!(SOURCE_TYPES as readonly string[]).includes(o.type))
+        throw new HumanActionError(`--type must be one of ${SOURCE_TYPES.join(', ')}`);
+      const s = await addSource(pool, {
+        projectId: proj.id,
+        type: o.type as SourceType,
+        config: o.config ? JSON.parse(o.config) : {},
+        ownership: o.ownership ? JSON.parse(o.ownership) : {},
+      });
+      console.log(`${s.id.slice(0, 8)}  ${s.source_type}  ${JSON.stringify(s.config_json)}`);
+    }),
+  );
+source
+  .command('list')
+  .option('--project <slug>')
+  .action((o: { project?: string }) =>
+    withPool(async (pool) => {
+      const proj = o.project ? await findProject(pool, o.project) : null;
+      if (o.project && !proj) throw new HumanActionError(`project ${o.project} not found`);
+      for (const s of await listSources(pool, proj?.id)) {
+        const synced = s.last_synced_at?.toISOString() ?? 'never';
+        console.log(
+          [
+            s.id.slice(0, 8),
+            s.source_type.padEnd(14),
+            s.is_enabled ? 'on ' : 'off',
+            synced,
+            JSON.stringify(s.config_json),
+          ].join('  '),
+        );
+      }
+    }),
+  );
+
+program
+  .command('outbox')
+  .description('egress events (PRs to open or merge) and their delivery state')
+  .command('list')
+  .option('--status <status>', 'PENDING | PROCESSING | SENT | FAILED')
+  .action((o: { status?: string }) =>
+    withPool(async (pool) => {
+      const status = o.status?.toUpperCase();
+      if (status && !['PENDING', 'PROCESSING', 'SENT', 'FAILED'].includes(status))
+        throw new HumanActionError('--status must be PENDING, PROCESSING, SENT or FAILED');
+      for (const e of await listOutbox(pool, status as OutboxStatus | undefined)) {
+        console.log(
+          [
+            e.id,
+            e.status.padEnd(10),
+            e.action_type.padEnd(10),
+            `attempts=${e.attempts}`,
+            e.last_error ?? '',
+          ].join('  '),
+        );
+      }
+    }),
+  );
+
 const pkgCmd = program.command('package').description('inspect packages');
 pkgCmd
   .command('list')
@@ -182,7 +255,14 @@ program
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => stop.abort());
     try {
       await runWorker(
-        { pool, cfg, log, runner: createRunner(cfg.runner, cfg.model ? { model: cfg.model } : {}) },
+        {
+          pool,
+          cfg,
+          log,
+          runner: createRunner(cfg.runner, cfg.model ? { model: cfg.model } : {}),
+          ...(cfg.githubToken ? { github: { token: cfg.githubToken } } : {}),
+          ...(cfg.jira ? { jira: cfg.jira } : {}),
+        },
         stop.signal,
       );
     } finally {

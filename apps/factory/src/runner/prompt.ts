@@ -1,4 +1,4 @@
-import type { CoderInput, SecurityInput } from './types.ts';
+import type { CoderInput, ReviewerInput, SecurityInput } from './types.ts';
 
 const MAX_DIFF = 30_000;
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n… (truncated)` : s);
@@ -58,5 +58,42 @@ export function securityPrompt(input: SecurityInput): string {
     '## Answer',
     'Finish with a JSON object: {"decision": "PASS"|"FAIL", "findings": [{"severity": "CRITICAL"|"HIGH"|"MEDIUM", "file": string, "line": number, "category": string, "fix_hint": string}]}.',
   );
+  return parts.join('\n\n');
+}
+
+const REVIEWER_ANSWER =
+  'Finish with a JSON object: {"decision": "PASSED"|"CHANGES_REQUESTED", "findings": [{"file": string, "wcag_criterion"?: string, "description": string, "fix_hint": string}]}. Request changes only for real problems, not for taste.';
+
+/** CODE_ARCH reviewer prompt (doc 03 §3, REVIEWING). */
+export function codeArchPrompt(input: ReviewerInput): string {
+  return [
+    `You are the code and architecture reviewer of a software factory. Work package: "${input.title}".`,
+    'Review the change below for correctness, fit with the existing architecture and conventions, readability, missing or weak tests, and error handling.',
+    'You may read files in the current working directory for context. Do not change anything.',
+    '## Diff',
+    '```diff',
+    clip(input.diff, MAX_DIFF),
+    '```',
+    '## Answer',
+    REVIEWER_ANSWER,
+  ].join('\n\n');
+}
+
+/** UX_A11Y reviewer prompt (doc 03 §3): WCAG 2.1/2.2 AA, the runtime report first. */
+export function uxA11yPrompt(input: ReviewerInput): string {
+  const parts = [
+    `You are the UX and accessibility reviewer of a software factory. Work package: "${input.title}".`,
+    'Review the change below against WCAG 2.1 and 2.2 level AA and for clear, consistent user flows: labels, focus order, keyboard use, contrast, error messages, states.',
+    'You may read files in the current working directory for context. Do not change anything. Name the WCAG criterion of each accessibility finding.',
+  ];
+  if (input.a11yReport) {
+    parts.push(
+      '## Accessibility runtime report (read this first)',
+      '```',
+      clip(input.a11yReport, MAX_DIFF),
+      '```',
+    );
+  }
+  parts.push('## Diff', '```diff', clip(input.diff, MAX_DIFF), '```', '## Answer', REVIEWER_ANSWER);
   return parts.join('\n\n');
 }

@@ -1,0 +1,49 @@
+import { MergePrPayloadSchema, OpenPrPayloadSchema } from '@factory/core';
+import { claimDue, markRetry, markSent, type OutboxRow, setPackagePr } from '../db/outbox.ts';
+import type { WorkerDeps } from '../worker/context.ts';
+import { type GithubClient, githubClient, HttpError, retryDelay } from './github.ts';
+
+const BATCH = 10;
+
+type Handler = (gh: GithubClient, row: OutboxRow, deps: WorkerDeps) => Promise<void>;
+
+const GITHUB: Record<string, Handler> = {
+  async OPEN_PR(gh, row, { pool }) {
+    const pr = await gh.createPr(OpenPrPayloadSchema.parse(row.payload_json));
+    if (row.package_id) await setPackagePr(pool, row.package_id, pr.number, pr.html_url);
+  },
+  /** The worker fast-forwarded the target; GitHub then marks the PR merged by itself. */
+  async MERGE_PR(gh, row) {
+    const p = MergePrPayloadSchema.parse(row.payload_json);
+    const pr = await gh.getPr(p.repo, p.pr_number);
+    if (!pr.merged) throw new Error(`PR #${p.pr_number} is not merged yet`);
+    await gh.comment(p.repo, p.pr_number, `Merged by the donePM factory as ${p.sha.slice(0, 12)}.`);
+  },
+};
+
+/**
+ * Sends due outbox events. Without GITHUB_TOKEN the GitHub events wait. Failures are retried with
+ * backoff (rate limits wait for their window) until MAX_OUTBOX_ATTEMPTS. Returns the number sent.
+ */
+export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
+  if (!deps.github) return 0;
+  const gh = githubClient(deps.github);
+  let sent = 0;
+  for (const row of await claimDue(deps.pool, BATCH)) {
+    try {
+      const handler = row.target_system === 'github' ? GITHUB[row.action_type] : undefined;
+      if (!handler) throw new Error(`no handler for ${row.target_system}/${row.action_type}`);
+      await handler(gh, row, deps);
+      await markSent(deps.pool, row.id);
+      sent++;
+    } catch (err) {
+      const delay = retryDelay(
+        err instanceof HttpError ? err : { status: 0, headers: new Headers() },
+        row.attempts - 1,
+      );
+      deps.log.warn({ outbox: row.id, action: row.action_type, err, delay }, 'egress retry');
+      await markRetry(deps.pool, row, (err as Error).message, delay);
+    }
+  }
+  return sent;
+}

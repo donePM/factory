@@ -1,0 +1,273 @@
+import type pg from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { getPackage } from '../../src/db/packages.ts';
+import { addSource, listSources } from '../../src/db/sources.ts';
+import { bundleOnce } from '../../src/ingest/bundle.ts';
+import { ingestOnce } from '../../src/ingest/poll.ts';
+import { backgroundTick } from '../../src/worker/run.ts';
+import { createTestDb } from '../helpers/db.ts';
+import { drain, fileBlock, setupProject, stateOf, workerDeps } from './harness.ts';
+
+const HOUR = 3_600_000;
+
+describe('ingest e2e (fetch stub, real Postgres)', () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  let pool: pg.Pool;
+  let env: Awaited<ReturnType<typeof setupProject>>;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    pool = db.pool;
+  });
+  afterAll(() => db.drop());
+  // Ingest and bundling are global: drop each test's project so later tests do not poll its sources.
+  afterEach(async () => {
+    await pool.query('DELETE FROM projects WHERE id = $1', [env.project.id]);
+    await env.cleanup();
+  });
+
+  const items = async (projectId: string) =>
+    (
+      await pool.query<{ external_id: string; status: string; item_kind: string; body_markdown: string }>(
+        'SELECT external_id, status, item_kind, body_markdown FROM work_items WHERE project_id = $1 ORDER BY external_id',
+        [projectId],
+      )
+    ).rows;
+  const packagesOf = async (projectId: string) =>
+    (
+      await pool.query<{ id: string; loop_type: string; title: string; roles: string[] }>(
+        `SELECT p.id, p.loop_type, p.title,
+                array_agg(pw.relation_role ORDER BY pw.relation_role) AS roles
+           FROM execution_packages p JOIN package_work_items pw ON pw.package_id = p.id
+          WHERE p.project_id = $1 GROUP BY p.id ORDER BY p.created_at`,
+        [projectId],
+      )
+    ).rows;
+
+  it('17: polls GitHub issues with ownership and cursor, no duplicates, packages after the debounce', async () => {
+    env = await setupProject(pool, { policy: { bundling: { debounce_seconds: 60 } } });
+    await addSource(pool, {
+      projectId: env.project.id,
+      type: 'github_issues',
+      config: {},
+      ownership: { allowed_assignees: ['bot'] },
+    });
+    const issue = (
+      n: number,
+      o: { assignee?: string; labels?: string[]; state?: string; pr?: boolean } = {},
+    ) => ({
+      number: n,
+      html_url: `https://github.com/o/r/issues/${n}`,
+      title: `Issue ${n}`,
+      body: n === 1 ? fileBlock('src/new.txt', 'from issue\n') : `body ${n}`,
+      state: o.state ?? 'open',
+      labels: (o.labels ?? []).map((name) => ({ name })),
+      assignees: o.assignee ? [{ login: o.assignee }] : [],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: `2026-12-01T10:0${n}:00Z`,
+      ...(o.pr ? { pull_request: { url: 'x' } } : {}),
+    });
+    let page = [
+      issue(1, { assignee: 'bot', labels: ['bug'] }),
+      issue(2, { assignee: 'bot', labels: ['wontfix'] }),
+      issue(3, { assignee: 'alice' }),
+      issue(4, { assignee: 'bot', pr: true }),
+      issue(5, { assignee: 'bot', state: 'closed' }),
+      issue(6, { assignee: 'bot', labels: ['bug'] }),
+    ];
+    const urls: string[] = [];
+    const stub: typeof fetch = async (url) => {
+      urls.push(String(url));
+      return Response.json(page);
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+
+    await backgroundTick(deps, true);
+    expect(urls[0]).toMatch(/\/repos\/o\/r\/issues\?state=all&sort=updated&direction=asc&per_page=100$/);
+    expect(await items(env.project.id)).toMatchObject([
+      { external_id: '1', status: 'INGESTED', item_kind: 'issue' },
+      { external_id: '2', status: 'IGNORED_OWNERSHIP' },
+      { external_id: '3', status: 'IGNORED_OWNERSHIP' },
+      { external_id: '6', status: 'INGESTED' },
+    ]);
+    const suggestions = await pool.query(
+      'SELECT rationale, work_item_ids, status FROM grouping_suggestions WHERE project_id = $1',
+      [env.project.id],
+    );
+    expect(suggestions.rows).toMatchObject([
+      { status: 'PENDING', rationale: '2 new items share the label "bug"' },
+    ]);
+    expect(suggestions.rows[0].work_item_ids).toHaveLength(2);
+    const [source] = await listSources(pool, env.project.id);
+    expect(source?.sync_cursor).toBe('2026-12-01T10:06:00.000Z');
+    expect(await packagesOf(env.project.id)).toEqual([]); // debounce
+
+    // Same page again: no duplicates; issue 3 is now ours, then it is closed before packaging.
+    page = [issue(1, { assignee: 'bot', labels: ['bug'] }), issue(3, { assignee: 'bot' })];
+    await ingestOnce(deps);
+    expect(urls[1]).toContain('since=2026-12-01T10%3A06%3A00.000Z');
+    expect((await items(env.project.id)).map((i) => i.status)).toEqual([
+      'INGESTED',
+      'IGNORED_OWNERSHIP',
+      'INGESTED',
+      'INGESTED',
+    ]);
+    page = [issue(3, { assignee: 'bot', state: 'closed' }), issue(6, { assignee: 'bot', state: 'closed' })];
+    await ingestOnce(deps);
+    expect((await items(env.project.id)).map((i) => i.status)).toEqual([
+      'INGESTED',
+      'IGNORED_OWNERSHIP',
+      'CANCELLED',
+      'CANCELLED',
+    ]);
+
+    expect(await bundleOnce(deps, new Date(Date.now() + 61_000))).toBe(1);
+    const [pkg] = await packagesOf(env.project.id);
+    expect(pkg).toMatchObject({ loop_type: 'SMALL_TASK', title: 'Issue 1', roles: ['primary'] });
+    expect((await items(env.project.id))[0]?.status).toBe('PACKAGED');
+    expect(await bundleOnce(deps, new Date(Date.now() + 61_000))).toBe(0);
+
+    await drain(deps);
+    expect(await stateOf(pool, pkg?.id as string)).toBe('COMPLETED');
+    expect(await env.remote.show('main', 'src/new.txt')).toBe('from issue');
+  });
+
+  it('18: queues Dependabot PRs, holds the cool-down, the security label bypasses it, batches per ecosystem', async () => {
+    env = await setupProject(pool, { policy: { dependencies: { cooldown_hours: 48 } } });
+    await addSource(pool, { projectId: env.project.id, type: 'github_prs', config: { repo: 'o/r' } });
+    const now = Date.now();
+    const pr = (
+      n: number,
+      branch: string,
+      ageHours: number,
+      o: { user?: string; labels?: string[] } = {},
+    ) => ({
+      number: n,
+      html_url: `https://github.com/o/r/pull/${n}`,
+      title: `Bump ${n}`,
+      body: 'bump',
+      state: 'open',
+      user: { login: o.user ?? 'dependabot[bot]' },
+      head: { ref: branch },
+      labels: (o.labels ?? ['dependencies']).map((name) => ({ name })),
+      assignees: [],
+      created_at: new Date(now - ageHours * HOUR).toISOString(),
+      updated_at: new Date(now - ageHours * HOUR).toISOString(),
+    });
+    const urls: string[] = [];
+    const stub: typeof fetch = async (url) => {
+      urls.push(String(url));
+      return Response.json([
+        pr(10, 'dependabot/npm_and_yarn/lodash-4.17.21', 1),
+        pr(11, 'dependabot/npm_and_yarn/vite-6.0.1', 2),
+        pr(12, 'dependabot/composer/guzzle-7.9.0', 0, { labels: ['dependencies', 'security'] }),
+        pr(13, 'feature/x', 1, { user: 'alice' }),
+      ]);
+    };
+    const deps = { ...workerDeps(pool, env.dataDir), github: { token: 't', fetch: stub } };
+
+    await ingestOnce(deps);
+    expect(urls[0]).toBe(
+      'https://api.github.com/repos/o/r/pulls?state=open&sort=updated&direction=asc&per_page=100',
+    );
+    expect(await items(env.project.id)).toMatchObject([
+      { external_id: '10', status: 'QUEUED_FOR_BUNDLING', item_kind: 'dependabot_pr' },
+      { external_id: '11', status: 'QUEUED_FOR_BUNDLING' },
+      { external_id: '12', status: 'QUEUED_FOR_BUNDLING' },
+    ]);
+
+    expect(await bundleOnce(deps, new Date(now))).toBe(1);
+    expect(await packagesOf(env.project.id)).toMatchObject([
+      { loop_type: 'DEPENDABOT_BATCH', title: 'Dependabot: composer (1 update)', roles: ['primary'] },
+    ]);
+    expect(await bundleOnce(deps, new Date(now + 45 * HOUR))).toBe(0); // oldest PR is 47 h old
+    expect(await bundleOnce(deps, new Date(now + 49 * HOUR))).toBe(1);
+    expect((await packagesOf(env.project.id))[1]).toMatchObject({
+      loop_type: 'DEPENDABOT_BATCH',
+      title: 'Dependabot: npm_and_yarn (2 updates)',
+      roles: ['bundled', 'primary'],
+    });
+    expect((await items(env.project.id)).every((i) => i.status === 'PACKAGED')).toBe(true);
+  });
+
+  it('19: polls Jira with JQL, cursor and pages; ADF body; ownership by assignee', async () => {
+    env = await setupProject(pool, {
+      policy: { bundling: { debounce_seconds: 0, suggest_groupings: false } },
+    });
+    await addSource(pool, {
+      projectId: env.project.id,
+      type: 'jira',
+      config: { project_key: 'SHOP' },
+      ownership: { allowed_assignees: ['acc-bot'] },
+    });
+    const jiraIssue = (key: string, assignee: string, updated: string) => ({
+      key,
+      fields: {
+        summary: `Story ${key}`,
+        description: {
+          type: 'doc',
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'Add the file.' }] },
+            {
+              type: 'codeBlock',
+              attrs: { language: 'file:src/j.txt' },
+              content: [{ type: 'text', text: 'jira' }],
+            },
+          ],
+        },
+        labels: [],
+        assignee: { accountId: assignee, displayName: assignee },
+        status: { name: 'To Do' },
+        issuetype: { name: 'Story' },
+        created: '2026-12-01T10:00:00.000+0100',
+        updated,
+      },
+    });
+    const reqs: { url: string; auth: string | null; body: { jql: string; nextPageToken?: string } }[] = [];
+    const stub: typeof fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      reqs.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), body });
+      return body.nextPageToken === 'p2'
+        ? Response.json({
+            issues: [jiraIssue('SHOP-2', 'acc-alice', '2026-12-01T12:30:00.000+0100')],
+            isLast: true,
+          })
+        : Response.json({
+            issues: [jiraIssue('SHOP-1', 'acc-bot', '2026-12-01T11:00:00.000+0100')],
+            nextPageToken: 'p2',
+          });
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      jira: { baseUrl: 'https://x.atlassian.net', email: 'a@b.c', apiToken: 'j', fetch: stub },
+    };
+
+    await ingestOnce(deps);
+    expect(reqs[0]?.url).toBe('https://x.atlassian.net/rest/api/3/search/jql');
+    expect(reqs[0]?.body.jql).toBe('project = SHOP ORDER BY updated ASC');
+    expect(reqs[0]?.auth).toBe(`Basic ${Buffer.from('a@b.c:j').toString('base64')}`);
+    expect(reqs[1]?.body.nextPageToken).toBe('p2');
+    expect(await items(env.project.id)).toMatchObject([
+      { external_id: 'SHOP-1', status: 'INGESTED', item_kind: 'story' },
+      { external_id: 'SHOP-2', status: 'IGNORED_OWNERSHIP' },
+    ]);
+    expect((await items(env.project.id))[0]?.body_markdown).toBe(
+      'Add the file.\n\n```file:src/j.txt\njira\n```',
+    );
+    expect((await listSources(pool, env.project.id))[0]?.sync_cursor).toBe('2026-12-01T11:30:00.000Z');
+
+    // The cursor goes back 12 h: JQL dates are read in the API user's timezone.
+    await ingestOnce(deps);
+    expect(reqs[2]?.body.jql).toBe('project = SHOP AND updated >= "2026-11-30 23:30" ORDER BY updated ASC');
+    expect(await items(env.project.id)).toHaveLength(2);
+
+    expect(await bundleOnce(deps)).toBe(1);
+    await drain(deps);
+    const [pkg] = await packagesOf(env.project.id);
+    expect((await getPackage(pool, pkg?.id as string))?.state).toBe('COMPLETED');
+    expect(await env.remote.show('main', 'src/j.txt')).toBe('jira');
+  });
+});

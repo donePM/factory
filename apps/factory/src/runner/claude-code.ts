@@ -1,11 +1,18 @@
-import { CoderOutputSchema, SecurityOutputSchema } from '@factory/core';
+import {
+  CoderOutputSchema,
+  type ReviewerKind,
+  ReviewerOutputSchema,
+  SecurityOutputSchema,
+} from '@factory/core';
 import { z } from 'zod';
 import { runGroup } from '../proc.ts';
 import { sandboxEnv } from './env.ts';
-import { coderPrompt, securityPrompt } from './prompt.ts';
+import { codeArchPrompt, coderPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
 import type {
   AgentRunner,
   CoderInput,
+  ReviewerInput,
+  ReviewerRunResult,
   RunOptions,
   RunResult,
   SecurityInput,
@@ -20,11 +27,24 @@ const CODER = {
   // The coder edits files; the container is the sandbox (decision 6).
   tools: ['--permission-mode', 'bypassPermissions'],
 };
+// Read-only: only the file reading tools exist, anything else is denied without a prompt.
+const READ_ONLY = [
+  '--tools',
+  'Read,Grep,Glob',
+  '--allowedTools',
+  'Read,Grep,Glob',
+  '--permission-mode',
+  'dontAsk',
+];
 const SECURITY = {
   schema: SecurityOutputSchema,
   retry: retryPrompt('{"decision": "PASS"|"FAIL", "findings": [...]}'),
-  // Read-only: only the file reading tools exist, anything else is denied without a prompt.
-  tools: ['--tools', 'Read,Grep,Glob', '--allowedTools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk'],
+  tools: READ_ONLY,
+};
+const REVIEWER = {
+  schema: ReviewerOutputSchema,
+  retry: retryPrompt('{"decision": "PASSED"|"CHANGES_REQUESTED", "findings": [...]}'),
+  tools: READ_ONLY,
 };
 
 const CliResultSchema = z.object({
@@ -87,6 +107,10 @@ export class ClaudeCodeRunner implements AgentRunner {
 
   runSecurity(input: SecurityInput, opts: RunOptions): Promise<SecurityRunResult> {
     return this.#run(securityPrompt(input), SECURITY, opts);
+  }
+
+  runReviewer(kind: ReviewerKind, input: ReviewerInput, opts: RunOptions): Promise<ReviewerRunResult> {
+    return this.#run(kind === 'UX_A11Y' ? uxA11yPrompt(input) : codeArchPrompt(input), REVIEWER, opts);
   }
 
   async #run<T>(

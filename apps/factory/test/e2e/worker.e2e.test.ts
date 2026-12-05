@@ -1,12 +1,14 @@
 import { existsSync } from 'node:fs';
-import type { SecurityOutput } from '@factory/core';
+import type { ReviewerOutput, SecurityOutput } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { approvePackage, resetPackage, retryPackage } from '../../src/cli/actions.ts';
+import { listOutbox } from '../../src/db/outbox.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
 import { listReviews } from '../../src/db/reviews.ts';
+import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { git } from '../../src/git/exec.ts';
-import { runOnce } from '../../src/worker/run.ts';
+import { backgroundTick, runOnce } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
 import {
   addItem,
@@ -39,7 +41,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
   it('1: implements, verifies and fast-forwards the target', async () => {
     env = await setupProject(pool, { commands: { test: 'test -f src/new.txt' } });
     const pkg = await addItem(pool, env.project, 'Add file', fileBlock('src/new.txt', 'hello\n'));
-    await drain(workerDeps(pool, env.dataDir));
+    const deps = workerDeps(pool, env.dataDir);
+    await drain(deps);
 
     const done = await getPackage(pool, pkg.id);
     expect(done?.state).toBe('COMPLETED');
@@ -49,9 +52,11 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       'AGENT_DONE',
       'VERIFY_PASSED',
       'SECURITY_PASSED',
+      'REVIEW_PASSED',
       'LOCK_ACQUIRED',
       'MERGED',
     ]);
+    expect(deps.runner.reviewerCalls.map((c) => c.kind)).toEqual(['CODE_ARCH']);
     expect(await env.remote.show('main', 'src/new.txt')).toBe('hello');
     expect(await env.remote.head(done?.branch_name as string)).toBe(await env.remote.head('main'));
     expect(existsSync(done?.worktree_path as string)).toBe(false);
@@ -252,7 +257,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
     expect(deps.runner.calls[1]?.reloop).toMatchObject({ reason_code: 'SECURITY_FAILED', findings: [high] });
     expect(deps.runner.securityCalls[0]?.diff).toContain('+unsafe');
-    expect((await listReviews(pool, pkg.id)).map((r) => [r.review_round, r.status])).toEqual([
+    const sec = (await listReviews(pool, pkg.id)).filter((r) => r.reviewer_type === 'SECURITY');
+    expect(sec.map((r) => [r.review_round, r.status])).toEqual([
       [1, 'CHANGES_REQUESTED'],
       [2, 'PASSED'],
     ]);
@@ -351,5 +357,182 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       }
       await env.cleanup();
     }
+  });
+
+  const archFinding = { file: 'src/app.txt', description: 'name says nothing', fix_hint: 'rename' };
+  const changes: ReviewerOutput = { decision: 'CHANGES_REQUESTED', findings: [archFinding] };
+
+  it('13: re-loops with the CODE_ARCH findings, then completes', async () => {
+    env = await setupProject(pool);
+    let round = 0;
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      (input) => ({ files: { 'src/app.txt': input.attempt === 1 ? 'x\n' : 'clear\n' } }),
+      {},
+      undefined,
+      () => (round++ === 0 ? changes : { decision: 'PASSED', findings: [] }),
+    );
+    const pkg = await addItem(pool, env.project, 'Readable app');
+    await drain(deps);
+
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect(deps.runner.calls[1]?.reloop).toMatchObject({
+      reason_code: 'REVIEW_CHANGES_REQUESTED',
+      findings: [{ reviewer: 'CODE_ARCH', ...archFinding }],
+    });
+    expect(deps.runner.reviewerCalls[0]?.input.diff).toContain('+x');
+    const arch = (await listReviews(pool, pkg.id)).filter((r) => r.reviewer_type === 'CODE_ARCH');
+    expect(arch.map((r) => [r.gate_phase, r.review_round, r.status])).toEqual([
+      [2, 1, 'CHANGES_REQUESTED'],
+      [2, 2, 'PASSED'],
+    ]);
+    // Security runs again on the changed code before the next domain review.
+    expect(deps.runner.securityCalls).toHaveLength(2);
+    expect((await getPackage(pool, pkg.id))?.attempt_counters_json).toMatchObject({
+      implement: 2,
+      review: 1,
+    });
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('clear');
+  });
+
+  it('14: a UI file adds UX_A11Y with the a11y runtime report; other files only CODE_ARCH', async () => {
+    env = await setupProject(pool, {
+      commands: { a11y_runtime: 'echo "missing label on $(ls src)"; exit 3' },
+    });
+    const deps = workerDeps(pool, env.dataDir);
+    const ui = await addItem(pool, env.project, 'Form', fileBlock('src/components/Form.tsx', 'export {}\n'));
+    await drain(deps);
+
+    expect(await stateOf(pool, ui.id)).toBe('COMPLETED');
+    expect((await getPackage(pool, ui.id))?.ux_review_required).toBe(true);
+    expect(deps.runner.reviewerCalls.map((c) => c.kind).sort()).toEqual(['CODE_ARCH', 'UX_A11Y']);
+    const uxCall = deps.runner.reviewerCalls.find((c) => c.kind === 'UX_A11Y');
+    expect(uxCall?.input.a11yReport).toContain('missing label on');
+    expect(uxCall?.input.a11yReport).toContain('[exit 3]');
+    expect(deps.runner.reviewerCalls.find((c) => c.kind === 'CODE_ARCH')?.input.a11yReport).toBeUndefined();
+    const ux = (await listReviews(pool, ui.id)).find((r) => r.reviewer_type === 'UX_A11Y');
+    expect(ux?.artifacts_json).toHaveProperty('a11y_path');
+
+    const plain = await addItem(pool, env.project, 'Docs', fileBlock('docs/readme.txt', 'docs\n'));
+    deps.runner.reviewerCalls.length = 0;
+    await drain(deps);
+    expect(await stateOf(pool, plain.id)).toBe('COMPLETED');
+    expect(deps.runner.reviewerCalls.map((c) => c.kind)).toEqual(['CODE_ARCH']);
+    expect((await getPackage(pool, plain.id))?.ux_review_required).toBe(false);
+  });
+
+  it('15: escalates on the second review rejection', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      (input) => ({ files: { 'src/app.txt': `try ${input.attempt}\n` } }),
+      {},
+      undefined,
+      () => changes,
+    );
+    const pkg = await addItem(pool, env.project, 'Never clean');
+    await drain(deps);
+
+    const p = await getPackage(pool, pkg.id);
+    expect(p?.state).toBe('ESCALATED');
+    expect(p?.escalation_context_json).toMatchObject({
+      budget: 'review',
+      last: { reason_code: 'REVIEW_CHANGES_REQUESTED' },
+    });
+    expect(deps.runner.reviewerCalls).toHaveLength(2);
+  });
+
+  it('16: opens the PR through the outbox with rate-limit backoff, holds the PR limit, reports the merge', async () => {
+    env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
+    const calls: { req: string; auth: string | null; body: string }[] = [];
+    let posts = 0;
+    // GitHub stub: the first PR request is rate limited, then PRs #7 and #8; #7 reads as merged.
+    const stub: typeof fetch = async (url, init) => {
+      const req = `${init?.method} ${String(url).replace('https://api.github.com', '')}`;
+      calls.push({
+        req,
+        auth: new Headers(init?.headers).get('authorization'),
+        body: String(init?.body ?? ''),
+      });
+      const pr = (n: number, extra = {}) => ({
+        number: n,
+        html_url: `https://github.com/o/r/pull/${n}`,
+        ...extra,
+      });
+      if (req === 'POST /repos/o/r/pulls') {
+        if (posts++ === 0) return new Response('slow down', { status: 429, headers: { 'retry-after': '1' } });
+        return Response.json(pr(5 + posts, { state: 'open' }), { status: 201 });
+      }
+      if (req === 'GET /repos/o/r/pulls/7') return Response.json(pr(7, { state: 'closed', merged: true }));
+      if (req === 'POST /repos/o/r/issues/7/comments') return Response.json({}, { status: 201 });
+      return new Response('unexpected', { status: 404 });
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const outbox = async (pkgId: string, action: string) =>
+      (await listOutbox(pool)).find((r) => r.package_id === pkgId && r.action_type === action);
+
+    const first = await addItem(
+      pool,
+      env.project,
+      'Migration 1',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+    );
+    await drain(deps);
+    expect(await stateOf(pool, first.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    const branch = (await getPackage(pool, first.id))?.branch_name;
+    expect(await outbox(first.id, 'OPEN_PR')).toMatchObject({
+      status: 'PENDING',
+      payload_json: { repo: 'o/r', head: branch, base: 'main' },
+    });
+
+    // A second PR would exceed the limit: the package waits without holding the branch lock.
+    const second = await addItem(
+      pool,
+      env.project,
+      'Migration 2',
+      fileBlock('database/migrations/002.sql', 'b;\n'),
+    );
+    await drain(deps);
+    expect(await stateOf(pool, second.id)).toBe('INTEGRATING');
+    expect(await reasons(pool, second.id)).toContain('PR_LIMIT_REACHED');
+    expect(await outbox(second.id, 'OPEN_PR')).toBeUndefined();
+    expect((await pool.query('SELECT 1 FROM branch_locks')).rowCount).toBe(0);
+
+    expect(await dispatchOnce(deps)).toBe(0);
+    expect(await outbox(first.id, 'OPEN_PR')).toMatchObject({ status: 'PENDING', attempts: 1 });
+    expect((await outbox(first.id, 'OPEN_PR'))?.last_error).toMatch(/429/);
+    expect(await dispatchOnce(deps)).toBe(0); // not due before retry-after
+    await pool.query('UPDATE egress_outbox SET next_retry_at = now()');
+    expect(await dispatchOnce(deps)).toBe(1);
+    expect(await getPackage(pool, first.id)).toMatchObject({
+      pr_number: 7,
+      pr_url: 'https://github.com/o/r/pull/7',
+    });
+    expect((await outbox(first.id, 'OPEN_PR'))?.status).toBe('SENT');
+
+    await approvePackage(pool, first.id.slice(0, 8), 'cli:test');
+    await runUntil(
+      deps,
+      async () =>
+        (await stateOf(pool, first.id)) === 'COMPLETED' &&
+        (await stateOf(pool, second.id)) === 'AWAITING_HUMAN_APPROVAL',
+      [first.id, second.id],
+    );
+    const head = await env.remote.head('main');
+    expect(await outbox(first.id, 'MERGE_PR')).toMatchObject({
+      status: 'PENDING',
+      payload_json: { repo: 'o/r', pr_number: 7, sha: head },
+    });
+
+    await backgroundTick(deps);
+    expect((await outbox(first.id, 'MERGE_PR'))?.status).toBe('SENT');
+    expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
+    expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
+    expect(calls.every((c) => c.auth === 'Bearer t')).toBe(true);
   });
 });

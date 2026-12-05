@@ -16,6 +16,15 @@ const WorkerEnvSchema = z
     AGENT_TIMEOUT_SECONDS: seconds(1800),
     CLAUDE_CODE_OAUTH_TOKEN: z.string().optional(),
     ANTHROPIC_API_KEY: z.string().optional(),
+    // Ingest and egress credentials: read by the worker only, never passed to the agent or projects.
+    GITHUB_TOKEN: z.string().optional(),
+    JIRA_BASE_URL: z.url().optional(),
+    JIRA_EMAIL: z.string().optional(),
+    JIRA_API_TOKEN: z.string().optional(),
+    INGEST_INTERVAL_SECONDS: seconds(60),
+  })
+  .refine((e) => !e.JIRA_BASE_URL || (e.JIRA_EMAIL && e.JIRA_API_TOKEN), {
+    message: 'JIRA_BASE_URL needs JIRA_EMAIL and JIRA_API_TOKEN',
   })
   .refine((e) => e.FACTORY_RUNNER === 'fake' || e.CLAUDE_CODE_OAUTH_TOKEN || e.ANTHROPIC_API_KEY, {
     message:
@@ -34,6 +43,9 @@ export type WorkerConfig = {
   agentTimeoutSeconds: number;
   /** Wait before retrying a package that is blocked by scope overlap or a held branch lock. */
   waitSeconds: number;
+  githubToken: string | undefined;
+  jira: { baseUrl: string; email: string; apiToken: string } | undefined;
+  ingestSeconds: number;
 };
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -50,6 +62,12 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     heartbeatSeconds: e.HEARTBEAT_SECONDS,
     agentTimeoutSeconds: e.AGENT_TIMEOUT_SECONDS,
     waitSeconds: 15,
+    githubToken: e.GITHUB_TOKEN,
+    jira:
+      e.JIRA_BASE_URL && e.JIRA_EMAIL && e.JIRA_API_TOKEN
+        ? { baseUrl: e.JIRA_BASE_URL.replace(/\/+$/, ''), email: e.JIRA_EMAIL, apiToken: e.JIRA_API_TOKEN }
+        : undefined,
+    ingestSeconds: e.INGEST_INTERVAL_SECONDS,
   };
 }
 

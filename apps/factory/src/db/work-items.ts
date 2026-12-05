@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { LoopType } from '@factory/core';
 import type pg from 'pg';
 import { insertTransition, type PackageRow } from './packages.ts';
 import { withTx } from './pool.ts';
@@ -41,25 +42,70 @@ export async function createManualItem(
       ],
     );
     const workItemId = wi.rows[0]?.id as string;
-    const pkgRes = await client.query<PackageRow>(
-      `INSERT INTO execution_packages (project_id, loop_type, title, target_branch, scope_hints_json,
-                                       depends_on_package_id)
-       VALUES ($1, 'SMALL_TASK', $2, $3, $4, $5) RETURNING *`,
-      [
-        project.id,
-        item.title,
-        project.default_branch,
-        JSON.stringify(item.scopeHints),
-        item.dependsOn ?? null,
-      ],
-    );
-    const pkg = pkgRes.rows[0] as PackageRow;
-    await client.query(
-      `INSERT INTO package_work_items (package_id, work_item_id, relation_role) VALUES ($1, $2, 'primary')`,
-      [pkg.id, workItemId],
-    );
-    await insertTransition(client, pkg.id, null, 'READY', 'cli', 'CREATED', 'package created');
+    const pkg = await insertPackage(client, project, {
+      loopType: 'SMALL_TASK',
+      title: item.title,
+      scopeHints: item.scopeHints,
+      itemIds: [workItemId],
+      dependsOn: item.dependsOn,
+      actor: 'cli',
+    });
     return { workItemId, pkg };
+  });
+}
+
+type NewPackage = {
+  loopType: LoopType;
+  title: string;
+  scopeHints: string[];
+  /** The first item is primary, the others bundled. */
+  itemIds: string[];
+  dependsOn?: string | undefined;
+  actor: string;
+};
+
+async function insertPackage(client: pg.PoolClient, project: ProjectRow, p: NewPackage): Promise<PackageRow> {
+  const { rows } = await client.query<PackageRow>(
+    `INSERT INTO execution_packages (project_id, loop_type, title, target_branch, scope_hints_json,
+                                     depends_on_package_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [
+      project.id,
+      p.loopType,
+      p.title,
+      project.default_branch,
+      JSON.stringify(p.scopeHints),
+      p.dependsOn ?? null,
+    ],
+  );
+  const pkg = rows[0] as PackageRow;
+  await client.query(
+    `INSERT INTO package_work_items (package_id, work_item_id, relation_role)
+     SELECT $1, id, CASE WHEN ord = 1 THEN 'primary' ELSE 'bundled' END
+       FROM unnest($2::uuid[]) WITH ORDINALITY AS t(id, ord)`,
+    [pkg.id, p.itemIds],
+  );
+  await insertTransition(client, pkg.id, null, 'READY', p.actor, 'CREATED', 'package created');
+  return pkg;
+}
+
+/**
+ * The bundler's package for ingested items: the items become PACKAGED in the same transaction.
+ * An item packaged meanwhile (another worker, a status change) rolls the whole package back.
+ */
+export async function createPackageForItems(
+  pool: pg.Pool,
+  project: ProjectRow,
+  p: Omit<NewPackage, 'actor'>,
+): Promise<PackageRow> {
+  return withTx(pool, async (client) => {
+    const res = await client.query(
+      `UPDATE work_items SET status = 'PACKAGED'
+        WHERE id = ANY($1::uuid[]) AND status IN ('INGESTED', 'QUEUED_FOR_BUNDLING')`,
+      [p.itemIds],
+    );
+    if (res.rowCount !== p.itemIds.length) throw new Error('work items changed while packaging');
+    return insertPackage(client, project, { ...p, actor: 'ingest' });
   });
 }
 
@@ -68,6 +114,7 @@ export type WorkItemRow = {
   title: string;
   body_markdown: string | null;
   external_url: string | null;
+  labels_json: string[];
 };
 
 export async function packageWorkItems(
@@ -75,7 +122,7 @@ export async function packageWorkItems(
   packageId: string,
 ): Promise<WorkItemRow[]> {
   const { rows } = await db.query<WorkItemRow>(
-    `SELECT w.id, w.title, w.body_markdown, w.external_url
+    `SELECT w.id, w.title, w.body_markdown, w.external_url, w.labels_json
        FROM package_work_items pw JOIN work_items w ON w.id = pw.work_item_id
       WHERE pw.package_id = $1 ORDER BY pw.relation_role, w.created_at`,
     [packageId],

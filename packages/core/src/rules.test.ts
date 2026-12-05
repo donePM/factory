@@ -150,6 +150,8 @@ describe('budgets', () => {
   it('escalates on the max_security_rejections-th security failure', () => {
     expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 1 }), budgets)).toBeNull();
     expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 2 }), budgets)).toBe('security');
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ review: 1 }), budgets)).toBeNull();
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ review: 2 }), budgets)).toBe('review');
   });
 
   it('times out after package_timeout_minutes', () => {

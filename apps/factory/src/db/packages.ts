@@ -22,6 +22,9 @@ export type PackageRow = {
   target_branch: string;
   branch_name: string | null;
   worktree_path: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
+  ux_review_required: boolean;
   scope_hints_json: string[];
   attempt_counters_json: unknown;
   escalation_context_json: unknown;
@@ -58,6 +61,7 @@ export type PackagePatch = Partial<{
   completed_at: Date;
   approved_at: Date | null;
   approved_by: string | null;
+  ux_review_required: boolean;
 }>;
 
 const PATCH_COLUMNS = new Set<string>([
@@ -69,6 +73,7 @@ const PATCH_COLUMNS = new Set<string>([
   'completed_at',
   'approved_at',
   'approved_by',
+  'ux_review_required',
 ]);
 
 function patchSql(patch: PackagePatch, firstParam: number): { sql: string; values: unknown[] } {

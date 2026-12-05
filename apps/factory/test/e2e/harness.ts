@@ -8,7 +8,12 @@ import type { WorkerConfig } from '../../src/config.ts';
 import { getPackage, listTransitions, type PackageRow } from '../../src/db/packages.ts';
 import { insertProject, type ProjectRow } from '../../src/db/projects.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
-import { FakeRunner, type FakeScript, type FakeSecurityScript } from '../../src/runner/fake.ts';
+import {
+  type FakeReviewerScript,
+  FakeRunner,
+  type FakeScript,
+  type FakeSecurityScript,
+} from '../../src/runner/fake.ts';
 import type { WorkerDeps } from '../../src/worker/context.ts';
 import { runOnce } from '../../src/worker/run.ts';
 import { createRemote } from '../helpers/git.ts';
@@ -47,11 +52,12 @@ export function workerDeps(
   script?: FakeScript,
   over: Partial<WorkerConfig> = {},
   security?: FakeSecurityScript,
+  reviewer?: FakeReviewerScript,
 ): WorkerDeps & { runner: FakeRunner } {
   return {
     pool,
-    log: pino({ level: 'silent' }),
-    runner: new FakeRunner(script, security),
+    log: pino({ level: process.env.TEST_LOG ?? 'silent' }),
+    runner: new FakeRunner(script, security, reviewer),
     cfg: {
       databaseUrl: '',
       dataDir,
@@ -63,6 +69,9 @@ export function workerDeps(
       heartbeatSeconds: 0.2,
       agentTimeoutSeconds: 30,
       waitSeconds: 0.1,
+      githubToken: undefined,
+      jira: undefined,
+      ingestSeconds: 60,
       ...over,
     },
   };

@@ -11,13 +11,15 @@ Postgres ist die einzige Quelle der Wahrheit (Leases, State Machine, Audit-Log i
 - State Machine und MVP: [`docs/architecture/03-state-machine-and-mvp.md`](docs/architecture/03-state-machine-and-mvp.md)
 - Entscheidungen in Slice 1: [`docs/architecture/04-slice-1-decisions.md`](docs/architecture/04-slice-1-decisions.md)
 - Entscheidungen in Slice 2: [`docs/architecture/05-slice-2-decisions.md`](docs/architecture/05-slice-2-decisions.md)
+- Entscheidungen in Slice 3: [`docs/architecture/06-slice-3-decisions.md`](docs/architecture/06-slice-3-decisions.md)
 
-## Stand: Slice 2
+## Stand: Slice 3
 
-CLI, Worker und lokale Web-UI für `SMALL_TASK`-Pakete: `READY → IMPLEMENTING → VERIFYING_LOCAL →
-SECURITY_REVIEW → AWAITING_INTEGRATION → INTEGRATING → COMPLETED`, mit Re-Loops bei Verify-Fehlern,
-Security-Findings und Rebase-Konflikten, Budgets, PR-Size-Guardrails, Eskalation, Reset und menschlicher
-Freigabe. Die GitHub-PR-API folgt in Slice 3.
+CLI, Worker und lokale Web-UI für `SMALL_TASK`- und `DEPENDABOT_BATCH`-Pakete: `READY → IMPLEMENTING →
+VERIFYING_LOCAL → SECURITY_REVIEW → REVIEWING → AWAITING_INTEGRATION → INTEGRATING → COMPLETED`, mit
+Re-Loops bei Verify-Fehlern, Security- und Review-Findings und Rebase-Konflikten, Budgets,
+PR-Size-Guardrails, Eskalation, Reset und menschlicher Freigabe. Tickets kommen per Hand, aus GitHub
+(Issues, Dependabot-PRs) oder aus Jira. Pakete ohne Auto-Merge bekommen einen GitHub-PR.
 
 ## Quickstart (Docker)
 
@@ -85,7 +87,34 @@ Claude: der Fake-Runner schreibt Dateien aus Blöcken der Form ` ```file:pfad ` 
 | `factory retry <id> [--note]`        | eskaliertes Paket neu anstoßen, optional mit Hinweis an den Coder                        |
 | `factory reset <id> --to <state>`    | `ready` (frischer Branch) oder `implementing` (Branch behalten), optional `--note`       |
 | `factory cancel <id>`                | Paket abbrechen                                                                          |
+| `factory source add` / `list`        | Ingest-Source anlegen (`--project --type [--config --ownership]`) und ansehen            |
+| `factory outbox list [--status]`     | Egress-Events (PR öffnen, PR mergen) und ihren Zustand ansehen                           |
 | `factory worker`                     | Worker-Loop (SIGTERM gibt die Lease sauber zurück)                                       |
+
+### Tickets aus GitHub und Jira
+
+Der Worker pollt alle `INGEST_INTERVAL_SECONDS` (Standard 60) jede aktive Source. Credentials stehen nur
+in der `.env` des Workers, nie in der Source-Konfiguration, und erreichen nie den Agenten:
+
+| Variable                                        | Wofür                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `GITHUB_TOKEN`                                  | Issues und Dependabot-PRs lesen, PRs öffnen und kommentieren   |
+| `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud (`https://you.atlassian.net`), alle drei oder keine |
+
+```bash
+# Issues des Projekt-Repos, nur die von octocat, ohne Label wontfix
+factory source add --project demo --type github_issues \
+  --ownership '{"allowed_assignees":["octocat"],"excluded_labels":["wontfix"]}'
+# Dependabot-PRs, gebündelt nach Ökosystem nach dem Cool-Down (Policy dependencies.cooldown_hours)
+factory source add --project demo --type github_prs
+# Jira-Projekt KEY, optional mit eigener JQL-Bedingung
+factory source add --project demo --type jira --config '{"project_key":"KEY"}'
+factory source list --project demo
+```
+
+Neue Tickets werden nach `bundling.debounce_seconds` ohne Änderung zu Paketen. Ein echter Lauf gegen
+GitHub oder Jira ist in den Tests nicht abgedeckt: Erst einen Poll im Log (`ingest`) und
+`factory package list` prüfen, bevor der Worker dauerhaft läuft.
 
 Worktrees liegen unter `$FACTORY_DATA_DIR/worktrees/<projekt>/pkg-<id>` und lassen sich auf dem Host
 in der IDE öffnen; vollständige Logs unter `$FACTORY_DATA_DIR/artifacts/pkg-<id>/`.

@@ -27,6 +27,7 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
 <p>
   <code>{pkg.id}</code> · Branch <code>{pkg.branch_name ?? '–'}</code> → <code>{pkg.target_branch}</code><br />
   Worktree <code>{pkg.worktree_path ?? '–'}</code>
+  {#if pkg.pr_url?.startsWith('https://')}<br /><a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
   {#if pkg.approved_by}<br />Freigegeben von {pkg.approved_by}{/if}
 </p>
 

@@ -1,4 +1,4 @@
-import type { CoderOutput, ReloopContext, SecurityOutput } from '@factory/core';
+import type { CoderOutput, ReloopContext, ReviewerKind, ReviewerOutput, SecurityOutput } from '@factory/core';
 
 export type CoderInput = {
   packageId: string;
@@ -31,10 +31,24 @@ export type SecurityRunResult =
   | { ok: true; output: SecurityOutput; log: string }
   | { ok: false; error: string; log: string };
 
+export type ReviewerInput = {
+  packageId: string;
+  title: string;
+  diff: string;
+  /** Output and exit code of commands_json.a11y_runtime (UX_A11Y only). */
+  a11yReport?: string;
+};
+
+export type ReviewerRunResult =
+  | { ok: true; output: ReviewerOutput; log: string }
+  | { ok: false; error: string; log: string };
+
 /** Coding agent behind a swappable adapter. It edits files only; the worker commits (decision 6). */
 export interface AgentRunner {
   readonly name: string;
   runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult>;
   /** Read-only security gate (doc 03 §3): must not change the worktree. */
   runSecurity(input: SecurityInput, opts: RunOptions): Promise<SecurityRunResult>;
+  /** Read-only domain reviewer of REVIEWING (doc 03 §3): must not change the worktree. */
+  runReviewer(kind: ReviewerKind, input: ReviewerInput, opts: RunOptions): Promise<ReviewerRunResult>;
 }
