@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRemote } from '../../test/helpers/git.ts';
 import { ensureBareRepo, fetchOrigin, revParse } from './bare-repo.ts';
 import { git } from './exec.ts';
-import { ffPush, pushBranch, rebaseOnto } from './integrate.ts';
+import { ffPush, filesWithConflictMarkers, pushBranch, rebaseOnto, restartOnTarget } from './integrate.ts';
 import { changedFiles, commitAll, ensureWorktree, removeWorktree, resetWorktree } from './worktree.ts';
 
 describe('git layer', () => {
@@ -116,5 +116,21 @@ describe('git layer', () => {
     expect(res.conflictDiff).toContain('<<<<<<<');
     expect((await git(wt, ['status', '--porcelain'])).stdout).toBe('');
     expect(await readFile(join(wt, 'src/app.txt'), 'utf8')).toBe('ours\n');
+  });
+
+  it('re-applies a conflicting branch on the new target with markers left in place', async () => {
+    await edit('src/app.txt', 'ours\n');
+    await edit('src/other.txt', 'kept\n');
+    const head = (await commitAll(wt, 'ours')) as string;
+    await remote.pushCommit({ 'src/app.txt': 'theirs\n' }, 'theirs');
+    await fetchOrigin(bare);
+    await restartOnTarget(wt, 'main', head);
+    expect(await revParse(wt, 'HEAD')).toBe(await remote.head('main'));
+    expect(await readFile(join(wt, 'src/other.txt'), 'utf8')).toBe('kept\n');
+    expect(await filesWithConflictMarkers(wt, ['src/app.txt', 'src/other.txt'])).toEqual(['src/app.txt']);
+    await edit('src/app.txt', 'merged\n');
+    expect(await filesWithConflictMarkers(wt, ['src/app.txt'])).toEqual([]);
+    await commitAll(wt, 'resolved');
+    expect(await rebaseOnto(wt, 'main')).toEqual({ ok: true });
   });
 });

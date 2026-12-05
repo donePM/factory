@@ -242,6 +242,7 @@ export async function humanTransition(
     actor: string;
     reasonCode: ReasonCode;
     summary: string;
+    context?: unknown;
     patch?: PackagePatch;
   },
 ): Promise<PackageRow> {
@@ -264,7 +265,16 @@ export async function humanTransition(
       [pkg.id, input.to, ...patch.values],
     );
     await client.query('DELETE FROM branch_locks WHERE owner_package_id = $1', [pkg.id]);
-    await insertTransition(client, pkg.id, pkg.state, input.to, input.actor, input.reasonCode, input.summary);
+    await insertTransition(
+      client,
+      pkg.id,
+      pkg.state,
+      input.to,
+      input.actor,
+      input.reasonCode,
+      input.summary,
+      input.context,
+    );
     return rows[0] as PackageRow;
   });
 }
@@ -311,10 +321,13 @@ export async function listTransitions(db: Db, packageId: string): Promise<Transi
   return rows;
 }
 
-/** The newest transition into IMPLEMENTING carries the re-loop context for the next coder run. */
+/**
+ * The newest transition into IMPLEMENTING carries the re-loop context for the next coder run.
+ * INFRA_ERROR retries are skipped so they do not hide the real reason.
+ */
 export async function lastReloop(db: Db, packageId: string): Promise<TransitionRow | null> {
   const { rows } = await db.query<TransitionRow>(
-    `SELECT * FROM state_transitions WHERE package_id = $1 AND to_state = 'IMPLEMENTING'
+    `SELECT * FROM state_transitions WHERE package_id = $1 AND to_state = 'IMPLEMENTING' AND reason_code <> 'INFRA_ERROR'
       ORDER BY id DESC LIMIT 1`,
     [packageId],
   );

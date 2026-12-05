@@ -22,7 +22,7 @@ export function coderPrompt(input: CoderInput): string {
     if (r.conflicted_files?.length) {
       parts.push(
         `Rebasing onto the target branch conflicted in: ${r.conflicted_files.join(', ')}.`,
-        'The branch has been reset to its state before the rebase. Rework the change so it fits the new target code:',
+        'Your previous change has been re-applied on top of the new target code as uncommitted changes; the conflicting files contain conflict markers. Resolve every marker so the change fits the new code. The conflict as the rebase saw it:',
         '```diff',
         clip(r.conflict_diff ?? '', MAX_DIFF),
         '```',

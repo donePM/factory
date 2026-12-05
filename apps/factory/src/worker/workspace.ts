@@ -1,0 +1,27 @@
+import type { PackageRow } from '../db/packages.ts';
+import { ensureBareRepo, fetchOrigin } from '../git/bare-repo.ts';
+import { ensureWorktree, resetWorktree } from '../git/worktree.ts';
+import type { StepContext } from './context.ts';
+import { barePath, branchName, worktreePath } from './paths.ts';
+
+export type Workspace = { bare: string; wt: string; branch: string };
+
+/**
+ * Mirror + worktree of a package, recreated when missing (crash, other container), so every step can
+ * run on its own. reset discards whatever an interrupted run left behind.
+ */
+export async function openWorkspace(
+  ctx: StepContext,
+  pkg: PackageRow,
+  opts: { fetch?: boolean; reset?: boolean } = {},
+): Promise<Workspace> {
+  const { cfg, project, signal } = ctx;
+  const bare = barePath(cfg.dataDir, project.slug);
+  const wt = pkg.worktree_path ?? worktreePath(cfg.dataDir, project.slug, pkg.id);
+  const branch = pkg.branch_name ?? branchName(pkg);
+  await ensureBareRepo(project.repo_url, bare, { signal });
+  if (opts.fetch) await fetchOrigin(bare, { signal });
+  await ensureWorktree(bare, wt, branch, pkg.target_branch);
+  if (opts.reset !== false) await resetWorktree(wt, { signal });
+  return { bare, wt, branch };
+}

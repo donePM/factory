@@ -1,0 +1,66 @@
+import { existsSync } from 'node:fs';
+import { AttemptCountersSchema, PACKAGE_STATES, type PackageState, TERMINAL_STATES } from '@factory/core';
+import type pg from 'pg';
+import { findPackage, HumanActionError, humanTransition, type PackageRow } from '../db/packages.ts';
+
+async function resolve(pool: pg.Pool, idOrPrefix: string): Promise<PackageRow> {
+  const pkg = await findPackage(pool, idOrPrefix);
+  if (!pkg) throw new HumanActionError(`package ${idOrPrefix} not found`);
+  return pkg;
+}
+
+/** AWAITING_HUMAN_APPROVAL → AWAITING_INTEGRATION; the integrator then merges despite the policy. */
+export async function approvePackage(pool: pg.Pool, idOrPrefix: string, actor: string): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['AWAITING_HUMAN_APPROVAL'],
+    to: 'AWAITING_INTEGRATION',
+    actor,
+    reasonCode: 'HUMAN_APPROVED',
+    summary: `approved by ${actor}`,
+    patch: { approved_at: new Date(), approved_by: actor },
+  });
+}
+
+/**
+ * ESCALATED → IMPLEMENTING with fresh budgets when the worktree still exists (the coder continues
+ * on the branch with the last failure as context), else back to READY.
+ */
+export async function retryPackage(
+  pool: pg.Pool,
+  idOrPrefix: string,
+  actor: string,
+  note?: string,
+): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  const escalation = (pkg.escalation_context_json ?? {}) as { last?: { summary?: string } };
+  const last = escalation.last ?? {};
+  const summary = note ?? `retry after: ${last.summary ?? 'escalation'}`;
+  const keep = pkg.worktree_path !== null && existsSync(pkg.worktree_path);
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED'],
+    to: keep ? 'IMPLEMENTING' : 'READY',
+    actor,
+    reasonCode: 'HUMAN_RETRY',
+    summary,
+    context: { ...last, reason_code: 'HUMAN_RETRY', summary },
+    patch: keep
+      ? { attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }), started_at: new Date() }
+      : { attempt_counters_json: AttemptCountersSchema.parse({}) },
+  });
+}
+
+export async function cancelPackage(pool: pg.Pool, idOrPrefix: string, actor: string): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  const open = PACKAGE_STATES.filter((s: PackageState) => !TERMINAL_STATES.includes(s));
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: open,
+    to: 'CANCELLED',
+    actor,
+    reasonCode: 'HUMAN_CANCELLED',
+    summary: `cancelled by ${actor}`,
+  });
+}

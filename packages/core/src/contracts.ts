@@ -80,6 +80,8 @@ export const ReloopContextSchema = z.object({
   log_path: z.string().optional(),
   conflicted_files: z.array(z.string()).optional(),
   conflict_diff: z.string().optional(),
+  /** Package branch head at the conflict: the next attempt re-applies it on top of the new target. */
+  branch_head: z.string().optional(),
   findings: z.array(z.unknown()).optional(),
 });
 export type ReloopContext = z.infer<typeof ReloopContextSchema>;

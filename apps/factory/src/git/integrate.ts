@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { revParse } from './bare-repo.ts';
 import { FACTORY_IDENTITY, type GitOptions, git } from './exec.ts';
 
@@ -66,4 +68,32 @@ export async function ffPush(
   if (/\[rejected\]|non-fast-forward|fetch first/.test(`${res.stdout}\n${res.stderr}`))
     return { ok: false, reason: 'rejected' };
   throw new Error(`push to ${targetBranch} failed: ${res.stderr || res.stdout}`);
+}
+
+/**
+ * Conflict path: moves the branch onto the fetched target and re-applies the package's change (up to
+ * `head`) as one uncommitted squash merge. Conflicting hunks stay as markers for the coder to resolve.
+ * Repeatable, since `head` is a fixed commit.
+ */
+export async function restartOnTarget(
+  worktreePath: string,
+  targetBranch: string,
+  head: string,
+  opts: GitOptions = {},
+): Promise<void> {
+  await git(worktreePath, ['reset', '-q', '--hard', `refs/remotes/origin/${targetBranch}`], opts);
+  await git(worktreePath, ['merge', '--squash', '--no-verify', head], { ...opts, allowFail: true });
+}
+
+/** Files that still contain conflict markers. */
+export async function filesWithConflictMarkers(
+  worktreePath: string,
+  files: readonly string[],
+): Promise<string[]> {
+  const left: string[] = [];
+  for (const f of files) {
+    const text = await readFile(join(worktreePath, f), 'utf8').catch(() => '');
+    if (/^(<<<<<<<|>>>>>>>)( |$)/m.test(text)) left.push(f);
+  }
+  return left;
 }
