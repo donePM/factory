@@ -24,11 +24,12 @@ export const TERMINAL_STATES: readonly PackageState[] = ['COMPLETED', 'FAILED', 
 /** States waiting for a human: no worker picks these up, a CLI/UI action moves them on. */
 export const HUMAN_STATES: readonly PackageState[] = ['AWAITING_HUMAN_APPROVAL', 'ESCALATED'];
 
-/** States a worker claims and runs one step for (Slice 1 subset of the full machine). */
+/** States a worker claims and runs one step for (Slice 2 subset of the full machine). */
 export const WORKER_STATES = [
   'READY',
   'IMPLEMENTING',
   'VERIFYING_LOCAL',
+  'SECURITY_REVIEW',
   'AWAITING_INTEGRATION',
   'INTEGRATING',
 ] as const satisfies readonly PackageState[];
@@ -42,8 +43,9 @@ const EDGES: Record<PackageState, readonly PackageState[]> = {
   READY: ['PLANNING', 'IMPLEMENTING'],
   PLANNING: ['IMPLEMENTING'],
   IMPLEMENTING: ['VERIFYING_LOCAL'],
-  VERIFYING_LOCAL: ['IMPLEMENTING', 'SECURITY_REVIEW', 'AWAITING_INTEGRATION'],
-  SECURITY_REVIEW: ['IMPLEMENTING', 'REVIEWING'],
+  VERIFYING_LOCAL: ['IMPLEMENTING', 'SECURITY_REVIEW'],
+  // AWAITING_INTEGRATION directly until REVIEWING exists (Slice 3); the gate itself is mandatory.
+  SECURITY_REVIEW: ['IMPLEMENTING', 'REVIEWING', 'AWAITING_INTEGRATION'],
   REVIEWING: ['IMPLEMENTING', 'AWAITING_INTEGRATION'],
   AWAITING_INTEGRATION: ['INTEGRATING'],
   INTEGRATING: ['IMPLEMENTING', 'INTEGRATING', 'COMPLETED', 'AWAITING_HUMAN_APPROVAL'],

@@ -4,6 +4,7 @@ import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut } from './budg
 import { CoderOutputSchema } from './contracts.ts';
 import { parseCommands, parsePolicy } from './policy.ts';
 import { literalPrefix, scopesOverlap } from './scope.ts';
+import { securityVerdict } from './security.ts';
 
 describe('policy', () => {
   it('fills every documented default from an empty object', () => {
@@ -146,6 +147,11 @@ describe('budgets', () => {
     expect(exhaustedBudget(AttemptCountersSchema.parse({ rebase: 2 }), budgets)).toBeNull();
   });
 
+  it('escalates on the max_security_rejections-th security failure', () => {
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 1 }), budgets)).toBeNull();
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 2 }), budgets)).toBe('security');
+  });
+
   it('times out after package_timeout_minutes', () => {
     const start = new Date('2026-01-01T10:00:00Z');
     expect(isTimedOut(start, new Date('2026-01-01T10:45:00Z'), budgets)).toBe(false);
@@ -174,5 +180,33 @@ describe('contracts', () => {
   it('validates the coder output', () => {
     expect(CoderOutputSchema.parse({ summary: 'did it', changed_files: ['a'] }).notes).toBe('');
     expect(() => CoderOutputSchema.parse({ summary: '', changed_files: [] })).toThrow();
+  });
+});
+
+describe('securityVerdict', () => {
+  const medium = { severity: 'MEDIUM', file: 'a.php', line: 1, category: 'xss', fix_hint: 'escape' } as const;
+  const high = { ...medium, severity: 'HIGH' } as const;
+
+  it('strict fails on any finding or a FAIL decision', () => {
+    expect(securityVerdict({ decision: 'PASS', findings: [] }, 'strict')).toEqual({
+      fail: false,
+      blocking: [],
+    });
+    expect(securityVerdict({ decision: 'PASS', findings: [medium] }, 'strict')).toEqual({
+      fail: true,
+      blocking: [medium],
+    });
+    expect(securityVerdict({ decision: 'FAIL', findings: [] }, 'strict').fail).toBe(true);
+  });
+
+  it('standard fails only on HIGH or CRITICAL findings', () => {
+    expect(securityVerdict({ decision: 'FAIL', findings: [medium] }, 'standard')).toEqual({
+      fail: false,
+      blocking: [],
+    });
+    expect(securityVerdict({ decision: 'PASS', findings: [medium, high] }, 'standard')).toEqual({
+      fail: true,
+      blocking: [high],
+    });
   });
 });

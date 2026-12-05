@@ -1,4 +1,4 @@
-import type { CoderOutput, ReloopContext } from '@factory/core';
+import type { CoderOutput, ReloopContext, SecurityOutput } from '@factory/core';
 
 export type CoderInput = {
   packageId: string;
@@ -18,8 +18,23 @@ export type RunResult =
   | { ok: true; output: CoderOutput; log: string }
   | { ok: false; error: string; log: string };
 
+export type SecurityInput = {
+  packageId: string;
+  title: string;
+  /** Diff of the package branch against its target. */
+  diff: string;
+  /** Changed dependency manifests and lock files: supply-chain check. */
+  dependencyFiles: string[];
+};
+
+export type SecurityRunResult =
+  | { ok: true; output: SecurityOutput; log: string }
+  | { ok: false; error: string; log: string };
+
 /** Coding agent behind a swappable adapter. It edits files only; the worker commits (decision 6). */
 export interface AgentRunner {
   readonly name: string;
   runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult>;
+  /** Read-only security gate (doc 03 §3): must not change the worktree. */
+  runSecurity(input: SecurityInput, opts: RunOptions): Promise<SecurityRunResult>;
 }

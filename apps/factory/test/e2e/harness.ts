@@ -8,7 +8,7 @@ import type { WorkerConfig } from '../../src/config.ts';
 import { getPackage, listTransitions, type PackageRow } from '../../src/db/packages.ts';
 import { insertProject, type ProjectRow } from '../../src/db/projects.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
-import { FakeRunner, type FakeScript } from '../../src/runner/fake.ts';
+import { FakeRunner, type FakeScript, type FakeSecurityScript } from '../../src/runner/fake.ts';
 import type { WorkerDeps } from '../../src/worker/context.ts';
 import { runOnce } from '../../src/worker/run.ts';
 import { createRemote } from '../helpers/git.ts';
@@ -46,11 +46,12 @@ export function workerDeps(
   dataDir: string,
   script?: FakeScript,
   over: Partial<WorkerConfig> = {},
+  security?: FakeSecurityScript,
 ): WorkerDeps & { runner: FakeRunner } {
   return {
     pool,
     log: pino({ level: 'silent' }),
-    runner: new FakeRunner(script),
+    runner: new FakeRunner(script, security),
     cfg: {
       databaseUrl: '',
       dataDir,

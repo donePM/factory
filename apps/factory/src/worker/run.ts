@@ -16,12 +16,14 @@ import { awaitingIntegration } from './steps/awaiting-integration.ts';
 import { implementing } from './steps/implementing.ts';
 import { integrating } from './steps/integrating.ts';
 import { ready } from './steps/ready.ts';
+import { security } from './steps/security.ts';
 import { verifying } from './steps/verifying.ts';
 
 const STEPS: Record<WorkerState, Step> = {
   READY: ready,
   IMPLEMENTING: implementing,
   VERIFYING_LOCAL: verifying,
+  SECURITY_REVIEW: security,
   AWAITING_INTEGRATION: awaitingIntegration,
   INTEGRATING: integrating,
 };

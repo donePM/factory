@@ -1,4 +1,4 @@
-import type { CoderInput } from './types.ts';
+import type { CoderInput, SecurityInput } from './types.ts';
 
 const MAX_DIFF = 30_000;
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n… (truncated)` : s);
@@ -33,6 +33,30 @@ export function coderPrompt(input: CoderInput): string {
   parts.push(
     '## Answer',
     'Finish with a JSON object: {"summary": string, "changed_files": string[], "notes": string}.',
+  );
+  return parts.join('\n\n');
+}
+
+/** Security gate prompt per doc 03 §3: the diff and dependency changes; strictness is applied by the factory. */
+export function securityPrompt(input: SecurityInput): string {
+  const parts = [
+    `You are the security reviewer of a software factory. Work package: "${input.title}".`,
+    'Review the change below for security problems it introduces: injection, XSS, broken authentication or authorization, secrets in code, unsafe deserialization, path traversal, SSRF, insecure crypto, and risky dependency changes.',
+    'You may read files in the current working directory for context. Do not change anything.',
+    'Report every real problem as a finding with severity CRITICAL, HIGH or MEDIUM, the file, the line (0 if unknown), a short category and a concrete fix hint. Do not report style issues or problems the change does not touch.',
+    '## Diff',
+    '```diff',
+    clip(input.diff, MAX_DIFF),
+    '```',
+  ];
+  if (input.dependencyFiles.length) {
+    parts.push(
+      `Dependency files changed: ${input.dependencyFiles.join(', ')}. Check the added or upgraded packages.`,
+    );
+  }
+  parts.push(
+    '## Answer',
+    'Finish with a JSON object: {"decision": "PASS"|"FAIL", "findings": [{"severity": "CRITICAL"|"HIGH"|"MEDIUM", "file": string, "line": number, "category": string, "fix_hint": string}]}.',
   );
   return parts.join('\n\n');
 }
