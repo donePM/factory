@@ -1,4 +1,4 @@
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { revParse } from './bare-repo.ts';
 import { FACTORY_IDENTITY, type GitOptions, git } from './exec.ts';
@@ -6,6 +6,8 @@ import { FACTORY_IDENTITY, type GitOptions, git } from './exec.ts';
 /**
  * Idempotent: an existing worktree is kept (with its commits); an existing package branch without a
  * worktree (crash between the two steps) is checked out again instead of being reset to the base.
+ * A broken worktree (directory or registration lost) is rebuilt from its branch.
+ * Never prunes: other workers share the bare repo, and prune can delete an entry mid `worktree add`.
  */
 export async function ensureWorktree(
   barePath: string,
@@ -13,21 +15,22 @@ export async function ensureWorktree(
   branch: string,
   targetBranch: string,
 ): Promise<void> {
-  if (
-    await access(join(worktreePath, '.git')).then(
+  // .git first: without it rev-parse would find any repository above the data dir.
+  const healthy =
+    (await access(join(worktreePath, '.git')).then(
       () => true,
       () => false,
-    )
-  )
-    return;
+    )) && (await git(worktreePath, ['rev-parse', '--git-dir'], { allowFail: true })).exitCode === 0;
+  if (healthy) return;
+  await rm(worktreePath, { recursive: true, force: true });
   await mkdir(dirname(worktreePath), { recursive: true });
-  await git(barePath, ['worktree', 'prune']);
   if (await revParse(barePath, `refs/heads/${branch}`)) {
-    await git(barePath, ['worktree', 'add', worktreePath, branch]);
+    await git(barePath, ['worktree', 'add', '-f', worktreePath, branch]);
   } else {
     await git(barePath, [
       'worktree',
       'add',
+      '-f',
       '--no-track',
       '-b',
       branch,
@@ -103,6 +106,6 @@ export async function branchDiff(worktreePath: string, targetBranch: string): Pr
 }
 
 export async function removeWorktree(barePath: string, worktreePath: string): Promise<void> {
+  // No prune here: it would race with `worktree add` of other workers on the same bare repo.
   await git(barePath, ['worktree', 'remove', '--force', worktreePath], { allowFail: true });
-  await git(barePath, ['worktree', 'prune']);
 }

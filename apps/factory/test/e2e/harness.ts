@@ -85,12 +85,35 @@ export async function drain(deps: WorkerDeps, max = 30): Promise<void> {
   throw new Error('worker did not settle');
 }
 
-/** Runs the worker until every package is out of worker hands (waits through short deferrals). */
-export async function runUntil(deps: WorkerDeps, done: () => Promise<boolean>, timeoutMs = 20_000) {
+/** Runs the worker until done; a timeout reports each package's state, lease and history. */
+export async function runUntil(
+  deps: WorkerDeps,
+  done: () => Promise<boolean>,
+  ids: string[] = [],
+  timeoutMs = 20_000,
+) {
   const stop = new AbortController().signal;
   const end = Date.now() + timeoutMs;
   while (!(await done())) {
-    if (Date.now() > end) throw new Error('timed out waiting for packages');
+    if (Date.now() > end) {
+      const report = await Promise.all(
+        ids.map(async (id) => {
+          const p = await getPackage(deps.pool, id);
+          const history = (await listTransitions(deps.pool, id)).map(
+            (t) => `${t.from_state ?? '-'}>${t.to_state} ${t.reason_code} ${t.summary ?? ''}`,
+          );
+          return {
+            id,
+            state: p?.state,
+            lease: p?.lease_owner,
+            expires: p?.lease_expires_at,
+            available: p?.available_at,
+            history,
+          };
+        }),
+      );
+      throw new Error(`timed out waiting for packages: ${JSON.stringify(report, null, 1)}`);
+    }
     if (!(await runOnce(deps, stop))) await sleep(50);
   }
 }
