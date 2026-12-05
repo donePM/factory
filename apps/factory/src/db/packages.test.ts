@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDb } from '../../test/helpers/db.ts';
-import { acquireBranchLock, holdsBranchLock } from './locks.ts';
+import { acquireBranchLock, holdsBranchLock, withAdvisoryLock } from './locks.ts';
 import {
   claimNext,
   defer,
@@ -207,6 +207,22 @@ describe('package db layer', () => {
     });
     const { rows } = await pool.query('SELECT 1 FROM branch_locks WHERE owner_package_id = $1', [b.id]);
     expect(rows).toHaveLength(0);
+  });
+
+  it('runs advisory-locked work one at a time and frees the lock after an error', async () => {
+    const log: string[] = [];
+    const job = (n: string) =>
+      withAdvisoryLock(pool, 'test-key', async () => {
+        log.push(`${n}+`);
+        await new Promise((r) => setTimeout(r, 30));
+        log.push(`${n}-`);
+      });
+    await Promise.all([job('a'), job('b')]);
+    expect(log.join('')).toMatch(/^(a\+a-b\+b-|b\+b-a\+a-)$/);
+    await expect(withAdvisoryLock(pool, 'test-key', () => Promise.reject(new Error('x')))).rejects.toThrow(
+      'x',
+    );
+    expect(await withAdvisoryLock(pool, 'test-key', async () => 1)).toBe(1);
   });
 
   it('applies human actions from allowed states only, clearing the lease', async () => {

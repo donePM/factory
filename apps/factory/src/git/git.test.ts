@@ -48,7 +48,7 @@ describe('git layer', () => {
     expect(await revParse(wt, 'HEAD')).toBe(sha);
   });
 
-  it('rebuilds a broken worktree from its branch and leaves other worktrees alone', async () => {
+  it('rebuilds a broken worktree from its branch and prunes stale entries on removal', async () => {
     await edit('src/app.txt', 'two\n');
     const sha = await commitAll(wt, 'change');
     // Directory gone, registration left (crash or manual delete).
@@ -60,12 +60,14 @@ describe('git layer', () => {
     await ensureWorktree(bare, wt, 'factory/pkg-1', 'main');
     await resetWorktree(wt);
     expect(await revParse(wt, 'HEAD')).toBe(sha);
-    // Removing one worktree must not prune another worker's entry (e.g. one mid `worktree add`).
+    // Removing a worktree also prunes entries whose directory is gone; live ones stay.
     const other = join(wt, '../pkg-2');
+    const live = join(wt, '../pkg-3');
     await ensureWorktree(bare, other, 'factory/pkg-2', 'main');
+    await ensureWorktree(bare, live, 'factory/pkg-3', 'main');
     await rm(other, { recursive: true, force: true });
     await removeWorktree(bare, wt);
-    expect(await readdir(join(bare, 'worktrees'))).toEqual(['pkg-2']);
+    expect(await readdir(join(bare, 'worktrees'))).toEqual(['pkg-3']);
   });
 
   it('resets leftovers, commits only real changes and lists changed files', async () => {

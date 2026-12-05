@@ -1,8 +1,13 @@
+import { withAdvisoryLock } from '../db/locks.ts';
 import type { PackageRow } from '../db/packages.ts';
 import { ensureBareRepo, fetchOrigin } from '../git/bare-repo.ts';
 import { ensureWorktree, resetWorktree } from '../git/worktree.ts';
 import type { StepContext } from './context.ts';
 import { barePath, branchName, worktreePath } from './paths.ts';
+
+/** Serialises worktree add/remove/prune on the project's shared bare repo across all workers. */
+export const withWorktreeLock = <T>(ctx: StepContext, fn: () => Promise<T>): Promise<T> =>
+  withAdvisoryLock(ctx.pool, `worktrees:${ctx.project.id}`, fn);
 
 export type Workspace = { bare: string; wt: string; branch: string };
 
@@ -21,7 +26,7 @@ export async function openWorkspace(
   const branch = pkg.branch_name ?? branchName(pkg);
   await ensureBareRepo(project.repo_url, bare, { signal });
   if (opts.fetch) await fetchOrigin(bare, { signal });
-  await ensureWorktree(bare, wt, branch, pkg.target_branch);
+  await withWorktreeLock(ctx, () => ensureWorktree(bare, wt, branch, pkg.target_branch));
   if (opts.reset !== false) await resetWorktree(wt, { signal });
   return { bare, wt, branch };
 }

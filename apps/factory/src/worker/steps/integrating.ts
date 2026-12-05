@@ -7,7 +7,7 @@ import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
-import { openWorkspace } from '../workspace.ts';
+import { openWorkspace, withWorktreeLock } from '../workspace.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
 
@@ -147,7 +147,7 @@ export const integrating: Step = async (ctx, pkg) => {
     context: { commit: head, branch, merge_reason: decision.reason },
     patch: { completed_at: new Date() },
   });
-  await removeWorktree(bare, wt).catch((err: unknown) =>
+  await withWorktreeLock(ctx, () => removeWorktree(bare, wt)).catch((err: unknown) =>
     ctx.log.warn({ err, pkg: pkg.id }, 'worktree cleanup'),
   );
   return null;
