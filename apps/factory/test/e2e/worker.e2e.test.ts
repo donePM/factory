@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
+import type { SecurityOutput } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { approvePackage, retryPackage } from '../../src/cli/actions.ts';
+import { approvePackage, resetPackage, retryPackage } from '../../src/cli/actions.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
+import { listReviews } from '../../src/db/reviews.ts';
 import { git } from '../../src/git/exec.ts';
 import { runOnce } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
@@ -46,6 +48,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       'CLAIMED_FROM_READY',
       'AGENT_DONE',
       'VERIFY_PASSED',
+      'SECURITY_PASSED',
       'LOCK_ACQUIRED',
       'MERGED',
     ]);
@@ -219,5 +222,133 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     };
     const [[s1, e1], [s2, e2]] = [await window(p1.id), await window(p2.id)];
     expect(e1 <= s2 || e2 <= s1).toBe(true);
+  });
+
+  const high = {
+    severity: 'HIGH',
+    file: 'src/app.txt',
+    line: 1,
+    category: 'injection',
+    fix_hint: 'escape it',
+  } as const;
+  const medium = { ...high, severity: 'MEDIUM' } as const;
+  const failing: SecurityOutput = { decision: 'FAIL', findings: [high] };
+  const passing: SecurityOutput = { decision: 'PASS', findings: [] };
+
+  it('8: re-loops with the blocking findings after a security failure, then completes', async () => {
+    env = await setupProject(pool);
+    let reviews = 0;
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      (input) => ({ files: { 'src/app.txt': input.attempt === 1 ? 'unsafe\n' : 'safe\n' } }),
+      {},
+      () => (reviews++ === 0 ? failing : passing),
+    );
+    const pkg = await addItem(pool, env.project, 'Secure app');
+    await drain(deps);
+
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect(deps.runner.calls[1]?.reloop).toMatchObject({ reason_code: 'SECURITY_FAILED', findings: [high] });
+    expect(deps.runner.securityCalls[0]?.diff).toContain('+unsafe');
+    expect((await listReviews(pool, pkg.id)).map((r) => [r.review_round, r.status])).toEqual([
+      [1, 'CHANGES_REQUESTED'],
+      [2, 'PASSED'],
+    ]);
+    expect((await getPackage(pool, pkg.id))?.attempt_counters_json).toMatchObject({
+      implement: 2,
+      security: 1,
+    });
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('safe');
+  });
+
+  it('9: escalates on the second security rejection', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      (input) => ({ files: { 'src/app.txt': `try ${input.attempt}\n` } }),
+      {},
+      () => failing,
+    );
+    const pkg = await addItem(pool, env.project, 'Never secure');
+    await drain(deps);
+
+    const p = await getPackage(pool, pkg.id);
+    expect(p?.state).toBe('ESCALATED');
+    expect(p?.escalation_context_json).toMatchObject({
+      budget: 'security',
+      last: { reason_code: 'SECURITY_FAILED', findings: [high] },
+    });
+    expect(deps.runner.securityCalls).toHaveLength(2);
+  });
+
+  it('10: standard strictness passes with only MEDIUM findings, strict (default) does not', async () => {
+    env = await setupProject(pool, { policy: { gates: { security_strictness: 'standard' } } });
+    const deps = workerDeps(pool, env.dataDir, undefined, {}, () => ({
+      decision: 'FAIL',
+      findings: [medium],
+    }));
+    const pkg = await addItem(pool, env.project, 'Medium', fileBlock('src/m.txt', 'm\n'));
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect((await listReviews(pool, pkg.id))[0]).toMatchObject({ status: 'PASSED', findings_json: [medium] });
+    await env.cleanup();
+
+    env = await setupProject(pool);
+    const strict = workerDeps(pool, env.dataDir, undefined, {}, () => ({
+      decision: 'PASS',
+      findings: [medium],
+    }));
+    const s = await addItem(pool, env.project, 'Medium strict', fileBlock('src/m.txt', 'm\n'));
+    await drain(strict);
+    expect(await stateOf(pool, s.id)).toBe('ESCALATED');
+  });
+
+  it('11: asks a human when the PR exceeds the size guardrails', async () => {
+    env = await setupProject(pool);
+    const body = Array.from({ length: 9 }, (_, i) => fileBlock(`src/f${i}.txt`, `${i}\n`)).join('\n');
+    const pkg = await addItem(pool, env.project, 'Too large', body);
+    await drain(workerDeps(pool, env.dataDir));
+
+    expect(await stateOf(pool, pkg.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    expect((await listTransitions(pool, pkg.id)).at(-1)?.context_payload_json).toMatchObject({
+      reason: 'pr_too_large',
+      files: 9,
+    });
+  });
+
+  it('12: reset to READY starts from a fresh branch, reset to IMPLEMENTING keeps it', async () => {
+    let secure = false;
+    let firstRun = true;
+    const script = () => ({ files: firstRun ? { 'src/old.txt': 'old\n' } : { 'src/new.txt': 'new\n' } });
+    const security = () => (secure ? passing : failing);
+
+    for (const to of ['READY', 'IMPLEMENTING'] as const) {
+      env = await setupProject(pool);
+      [secure, firstRun] = [false, true];
+      const deps = workerDeps(pool, env.dataDir, script, {}, security);
+      const pkg = await addItem(pool, env.project, `Reset ${to}`);
+      await drain(deps);
+      expect(await stateOf(pool, pkg.id)).toBe('ESCALATED');
+
+      [secure, firstRun] = [true, false];
+      const reset = await resetPackage(pool, pkg.id, 'cli:test', to, 'drop old.txt');
+      expect(reset.state).toBe(to);
+      expect(reset.escalation_context_json).toBeNull();
+      await drain(deps);
+
+      expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+      expect(await env.remote.show('main', 'src/new.txt')).toBe('new');
+      const tree = (await git(env.remote.remote, ['ls-tree', '--name-only', 'main', 'src/'])).stdout;
+      expect(tree.includes('src/old.txt')).toBe(to === 'IMPLEMENTING');
+      if (to === 'IMPLEMENTING') {
+        expect(deps.runner.calls.at(-1)?.reloop).toMatchObject({
+          reason_code: 'HUMAN_RESET',
+          summary: 'drop old.txt',
+        });
+      }
+      await env.cleanup();
+    }
   });
 });

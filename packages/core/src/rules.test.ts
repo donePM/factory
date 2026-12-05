@@ -4,6 +4,7 @@ import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut } from './budg
 import { CoderOutputSchema } from './contracts.ts';
 import { parseCommands, parsePolicy } from './policy.ts';
 import { literalPrefix, scopesOverlap } from './scope.ts';
+import { securityVerdict } from './security.ts';
 
 describe('policy', () => {
   it('fills every documented default from an empty object', () => {
@@ -42,7 +43,13 @@ describe('decideMerge', () => {
 
   it('auto-merges a small task without protected paths', () => {
     expect(
-      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: ['app/Foo.php'], approved: false }),
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: ['app/Foo.php'],
+        linesChanged: 1,
+        approved: false,
+      }),
     ).toEqual({ merge: true, reason: 'auto_merge' });
   });
 
@@ -51,6 +58,7 @@ describe('decideMerge', () => {
       policy,
       loopType: 'SMALL_TASK',
       changedFiles: ['app/Foo.php', 'database/migrations/2026_01_01_create.php'],
+      linesChanged: 1,
       approved: false,
     });
     expect(d).toEqual({
@@ -61,15 +69,50 @@ describe('decideMerge', () => {
   });
 
   it('asks a human for a loop type outside the allow list or with auto-merge off', () => {
-    expect(decideMerge({ policy, loopType: 'PRD_FEATURE', changedFiles: [], approved: false }).merge).toBe(
-      false,
-    );
+    expect(
+      decideMerge({ policy, loopType: 'PRD_FEATURE', changedFiles: [], linesChanged: 1, approved: false })
+        .merge,
+    ).toBe(false);
     const off = parsePolicy({ pr_and_integration: { auto_merge: { enabled: false } } });
     expect(
-      decideMerge({ policy: off, loopType: 'SMALL_TASK', changedFiles: [], approved: false }),
+      decideMerge({
+        policy: off,
+        loopType: 'SMALL_TASK',
+        changedFiles: [],
+        linesChanged: 1,
+        approved: false,
+      }),
     ).toMatchObject({
       reason: 'auto_merge_disabled',
     });
+  });
+
+  it('asks a human when the diff exceeds the size guardrails', () => {
+    const files = Array.from({ length: 9 }, (_, i) => `app/F${i}.php`);
+    expect(
+      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: files, linesChanged: 9, approved: false }),
+    ).toEqual({ merge: false, reason: 'pr_too_large', paths: [] });
+    expect(
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: ['app/Foo.php'],
+        linesChanged: 401,
+        approved: false,
+      }),
+    ).toMatchObject({ reason: 'pr_too_large' });
+    expect(
+      decideMerge({
+        policy,
+        loopType: 'SMALL_TASK',
+        changedFiles: files.slice(0, 8),
+        linesChanged: 400,
+        approved: false,
+      }),
+    ).toEqual({ merge: true, reason: 'auto_merge' });
+    expect(
+      decideMerge({ policy, loopType: 'SMALL_TASK', changedFiles: files, linesChanged: 401, approved: true }),
+    ).toEqual({ merge: true, reason: 'human_approved' });
   });
 
   it('merges after human approval regardless of policy', () => {
@@ -79,6 +122,7 @@ describe('decideMerge', () => {
         policy: off,
         loopType: 'SMALL_TASK',
         changedFiles: ['database/migrations/x.php'],
+        linesChanged: 1,
         approved: true,
       }),
     ).toEqual({ merge: true, reason: 'human_approved' });
@@ -101,6 +145,11 @@ describe('budgets', () => {
     const c = AttemptCountersSchema.parse({ rebase: 3 });
     expect(exhaustedBudget(c, budgets)).toBe('rebase');
     expect(exhaustedBudget(AttemptCountersSchema.parse({ rebase: 2 }), budgets)).toBeNull();
+  });
+
+  it('escalates on the max_security_rejections-th security failure', () => {
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 1 }), budgets)).toBeNull();
+    expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 2 }), budgets)).toBe('security');
   });
 
   it('times out after package_timeout_minutes', () => {
@@ -131,5 +180,33 @@ describe('contracts', () => {
   it('validates the coder output', () => {
     expect(CoderOutputSchema.parse({ summary: 'did it', changed_files: ['a'] }).notes).toBe('');
     expect(() => CoderOutputSchema.parse({ summary: '', changed_files: [] })).toThrow();
+  });
+});
+
+describe('securityVerdict', () => {
+  const medium = { severity: 'MEDIUM', file: 'a.php', line: 1, category: 'xss', fix_hint: 'escape' } as const;
+  const high = { ...medium, severity: 'HIGH' } as const;
+
+  it('strict fails on any finding or a FAIL decision', () => {
+    expect(securityVerdict({ decision: 'PASS', findings: [] }, 'strict')).toEqual({
+      fail: false,
+      blocking: [],
+    });
+    expect(securityVerdict({ decision: 'PASS', findings: [medium] }, 'strict')).toEqual({
+      fail: true,
+      blocking: [medium],
+    });
+    expect(securityVerdict({ decision: 'FAIL', findings: [] }, 'strict').fail).toBe(true);
+  });
+
+  it('standard fails only on HIGH or CRITICAL findings', () => {
+    expect(securityVerdict({ decision: 'FAIL', findings: [medium] }, 'standard')).toEqual({
+      fail: false,
+      blocking: [],
+    });
+    expect(securityVerdict({ decision: 'PASS', findings: [medium, high] }, 'standard')).toEqual({
+      fail: true,
+      blocking: [high],
+    });
   });
 });

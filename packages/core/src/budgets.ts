@@ -19,12 +19,14 @@ export function bump(counters: AttemptCounters, key: CounterKey): AttemptCounter
  * Returns the exhausted budget, or null.
  * `implement` counts entries into IMPLEMENTING: the next entry is allowed while implement < max.
  * VERIFY failures re-enter IMPLEMENTING and are therefore limited by the implement budget.
+ * `security` counts rejections: the max_security_rejections-th rejection escalates.
  */
 export function exhaustedBudget(
   counters: AttemptCounters,
   budgets: Policy['budgets'],
-): 'implement' | 'rebase' | null {
+): 'implement' | 'security' | 'rebase' | null {
   if (counters.implement >= budgets.max_implement_attempts) return 'implement';
+  if (counters.security >= budgets.max_security_rejections) return 'security';
   if (counters.rebase > budgets.max_rebase_attempts) return 'rebase';
   return null;
 }

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { assertTransition, canTransition, IllegalTransitionError, PACKAGE_STATES } from './states.ts';
+import {
+  assertTransition,
+  canReset,
+  canTransition,
+  IllegalTransitionError,
+  PACKAGE_STATES,
+} from './states.ts';
 
 describe('state machine', () => {
-  it('walks the Slice 1 happy path', () => {
+  it('walks the Slice 2 happy path through the security gate', () => {
     const path = [
       'READY',
       'IMPLEMENTING',
       'VERIFYING_LOCAL',
+      'SECURITY_REVIEW',
       'AWAITING_INTEGRATION',
       'INTEGRATING',
       'COMPLETED',
@@ -46,9 +53,18 @@ describe('state machine', () => {
     }
   });
 
-  it('forbids skipping verification', () => {
+  it('forbids skipping verification or the security gate', () => {
     expect(canTransition('IMPLEMENTING', 'AWAITING_INTEGRATION')).toBe(false);
     expect(canTransition('READY', 'INTEGRATING')).toBe(false);
+    expect(canTransition('VERIFYING_LOCAL', 'AWAITING_INTEGRATION')).toBe(false);
     expect(() => assertTransition('IMPLEMENTING', 'COMPLETED')).toThrow(IllegalTransitionError);
+  });
+
+  it('resets any open package to READY or IMPLEMENTING, never a terminal one', () => {
+    expect(canReset('INTEGRATING', 'READY')).toBe(true);
+    expect(canReset('AWAITING_HUMAN_APPROVAL', 'IMPLEMENTING')).toBe(true);
+    expect(canReset('IMPLEMENTING', 'IMPLEMENTING')).toBe(true);
+    expect(canReset('ESCALATED', 'VERIFYING_LOCAL')).toBe(false);
+    expect(canReset('COMPLETED', 'READY')).toBe(false);
   });
 });

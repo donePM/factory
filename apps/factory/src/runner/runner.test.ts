@@ -1,11 +1,12 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CoderOutputSchema, SecurityOutputSchema } from '@factory/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeRunner, parseCliOutput } from './claude-code.ts';
 import { sandboxEnv } from './env.ts';
 import { FakeRunner, filesFromWorkItems } from './fake.ts';
-import { coderPrompt } from './prompt.ts';
+import { coderPrompt, securityPrompt } from './prompt.ts';
 import type { CoderInput } from './types.ts';
 
 const input = (over: Partial<CoderInput> = {}): CoderInput => ({
@@ -34,17 +35,21 @@ describe('runner', () => {
   });
 
   it('parses structured output, falls back to the final text and reports contract errors', () => {
-    expect(parseCliOutput(JSON.stringify({ session_id: 's', structured_output: good })).output).toEqual(good);
+    expect(
+      parseCliOutput(JSON.stringify({ session_id: 's', structured_output: good }), CoderOutputSchema).output,
+    ).toEqual(good);
     const fenced = `Done.\n\`\`\`json\n${JSON.stringify(good)}\n\`\`\``;
-    expect(parseCliOutput(JSON.stringify({ result: fenced })).output).toEqual(good);
-    expect(parseCliOutput(JSON.stringify({ session_id: 's', result: 'no json' }))).toEqual({
-      sessionId: 's',
-      error: 'coder output does not match the contract',
-    });
-    expect(parseCliOutput(JSON.stringify({ is_error: true, result: 'rate limited' })).error).toBe(
-      'rate limited',
+    expect(parseCliOutput(JSON.stringify({ result: fenced }), CoderOutputSchema).output).toEqual(good);
+    expect(parseCliOutput(JSON.stringify({ session_id: 's', result: 'no json' }), CoderOutputSchema)).toEqual(
+      {
+        sessionId: 's',
+        error: 'agent output does not match the contract',
+      },
     );
-    expect(parseCliOutput('garbage').error).toMatch(/JSON/);
+    expect(
+      parseCliOutput(JSON.stringify({ is_error: true, result: 'rate limited' }), CoderOutputSchema).error,
+    ).toBe('rate limited');
+    expect(parseCliOutput('garbage', CoderOutputSchema).error).toMatch(/JSON/);
   });
 
   it('puts work items, diff and re-loop context into the prompt', () => {
@@ -102,6 +107,47 @@ esac
     } finally {
       delete process.env.DATABASE_URL;
     }
+  });
+
+  it('parses the security contract and rejects an unknown severity', () => {
+    const verdict = {
+      decision: 'FAIL',
+      findings: [{ severity: 'HIGH', file: 'a.php', line: 3, category: 'sqli', fix_hint: 'bind' }],
+    };
+    expect(
+      parseCliOutput(JSON.stringify({ structured_output: verdict }), SecurityOutputSchema).output,
+    ).toEqual(verdict);
+    const low = { decision: 'PASS', findings: [{ ...verdict.findings[0], severity: 'LOW' }] };
+    expect(parseCliOutput(JSON.stringify({ structured_output: low }), SecurityOutputSchema).error).toMatch(
+      /contract/,
+    );
+    const p = securityPrompt({
+      packageId: 'p1',
+      title: 'Fix login',
+      diff: '+x',
+      dependencyFiles: ['composer.lock'],
+    });
+    for (const s of ['Fix login', '+x', 'composer.lock', 'CRITICAL']) expect(p).toContain(s);
+  });
+
+  it('claude runner gives the security reviewer only read-only tools', async () => {
+    const bin = join(dir, 'claude-sec');
+    const argsDump = join(dir, 'args.txt');
+    const verdict = { decision: 'PASS', findings: [] };
+    await writeFile(
+      bin,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsDump}\necho '${JSON.stringify({ structured_output: verdict })}'\n`,
+    );
+    await chmod(bin, 0o755);
+    const res = await new ClaudeCodeRunner({ bin }).runSecurity(
+      { packageId: 'p1', title: 't', diff: '+x', dependencyFiles: [] },
+      { cwd: dir, signal, timeoutMs: 5000 },
+    );
+    expect(res).toMatchObject({ ok: true, output: verdict });
+    const args = (await readFile(argsDump, 'utf8')).split('\n');
+    expect(args).toContain('Read,Grep,Glob');
+    expect(args).toContain('dontAsk');
+    expect(args).not.toContain('bypassPermissions');
   });
 
   it('claude runner reports a timeout as a failed run', async () => {

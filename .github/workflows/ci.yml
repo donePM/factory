@@ -33,6 +33,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm ui:build
 
   worker-image:
     runs-on: ubuntu-latest
@@ -40,6 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -f docker/Dockerfile.worker --build-arg WITH_PHP=0 -t factory-worker .
       - run: docker run --rm factory-worker factory --help
+      - run: docker build -f docker/Dockerfile.ui -t factory-ui .
 
   tests-passed:
     if: always()

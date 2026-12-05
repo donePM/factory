@@ -1,7 +1,15 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { AgentRunner, CoderInput, RunOptions, RunResult } from './types.ts';
+import type { SecurityOutput } from '@factory/core';
+import type {
+  AgentRunner,
+  CoderInput,
+  RunOptions,
+  RunResult,
+  SecurityInput,
+  SecurityRunResult,
+} from './types.ts';
 
 /** What the fake agent does in one run: write (string) or delete (null) files, or fail. */
 export type FakeStep = {
@@ -11,6 +19,8 @@ export type FakeStep = {
   delayMs?: number;
 };
 export type FakeScript = (input: CoderInput) => FakeStep | Promise<FakeStep>;
+/** What the fake security reviewer answers: a verdict, or a failed run. */
+export type FakeSecurityScript = (input: SecurityInput) => SecurityOutput | { fail: string };
 
 const FILE_BLOCK = /```file:([^\n`]+)\n([\s\S]*?)```/g;
 
@@ -26,10 +36,23 @@ export const filesFromWorkItems: FakeScript = (input) => {
 export class FakeRunner implements AgentRunner {
   readonly name = 'fake';
   readonly calls: CoderInput[] = [];
+  readonly securityCalls: SecurityInput[] = [];
   readonly #script: FakeScript;
+  readonly #security: FakeSecurityScript;
 
-  constructor(script: FakeScript = filesFromWorkItems) {
+  constructor(
+    script: FakeScript = filesFromWorkItems,
+    security: FakeSecurityScript = () => ({ decision: 'PASS', findings: [] }),
+  ) {
     this.#script = script;
+    this.#security = security;
+  }
+
+  async runSecurity(input: SecurityInput): Promise<SecurityRunResult> {
+    this.securityCalls.push(input);
+    const res = this.#security(input);
+    if ('fail' in res) return { ok: false, error: res.fail, log: `fake security: ${res.fail}` };
+    return { ok: true, output: res, log: `fake security: ${JSON.stringify(res)}` };
   }
 
   async runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {

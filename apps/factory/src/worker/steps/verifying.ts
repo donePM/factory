@@ -4,7 +4,7 @@ import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
-/** VERIFYING_LOCAL → AWAITING_INTEGRATION, or back to IMPLEMENTING with the failing log. */
+/** VERIFYING_LOCAL → SECURITY_REVIEW, or back to IMPLEMENTING with the failing log. */
 export const verifying: Step = async (ctx, pkg) => {
   const { wt } = await openWorkspace(ctx, pkg);
   const res = await runVerify(ctx.project.commands, {
@@ -25,7 +25,7 @@ export const verifying: Step = async (ctx, pkg) => {
   }
   return transition(ctx.pool, {
     pkg,
-    to: 'AWAITING_INTEGRATION',
+    to: 'SECURITY_REVIEW',
     workerId: ctx.cfg.workerId,
     reasonCode: 'VERIFY_PASSED',
     summary: 'local checks passed',

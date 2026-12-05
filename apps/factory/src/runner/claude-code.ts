@@ -1,13 +1,31 @@
-import { type CoderOutput, CoderOutputSchema } from '@factory/core';
+import { CoderOutputSchema, SecurityOutputSchema } from '@factory/core';
 import { z } from 'zod';
 import { runGroup } from '../proc.ts';
 import { sandboxEnv } from './env.ts';
-import { coderPrompt } from './prompt.ts';
-import type { AgentRunner, CoderInput, RunOptions, RunResult } from './types.ts';
+import { coderPrompt, securityPrompt } from './prompt.ts';
+import type {
+  AgentRunner,
+  CoderInput,
+  RunOptions,
+  RunResult,
+  SecurityInput,
+  SecurityRunResult,
+} from './types.ts';
 
-const OUTPUT_SCHEMA = JSON.stringify(z.toJSONSchema(CoderOutputSchema, { io: 'input' }));
-const RETRY_PROMPT =
-  'Your last answer was not the required JSON object. Reply with only {"summary": string, "changed_files": string[], "notes": string}.';
+const retryPrompt = (shape: string) =>
+  `Your last answer was not the required JSON object. Reply with only ${shape}.`;
+const CODER = {
+  schema: CoderOutputSchema,
+  retry: retryPrompt('{"summary": string, "changed_files": string[], "notes": string}'),
+  // The coder edits files; the container is the sandbox (decision 6).
+  tools: ['--permission-mode', 'bypassPermissions'],
+};
+const SECURITY = {
+  schema: SecurityOutputSchema,
+  retry: retryPrompt('{"decision": "PASS"|"FAIL", "findings": [...]}'),
+  // Read-only: only the file reading tools exist, anything else is denied without a prompt.
+  tools: ['--tools', 'Read,Grep,Glob', '--allowedTools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk'],
+};
 
 const CliResultSchema = z.object({
   is_error: z.boolean().optional(),
@@ -16,7 +34,7 @@ const CliResultSchema = z.object({
   structured_output: z.unknown().optional(),
 });
 
-export type ParsedCli = { output?: CoderOutput; sessionId?: string; error?: string };
+export type ParsedCli<T> = { output?: T; sessionId?: string; error?: string };
 
 /** Last JSON object in free text, with or without a ```json fence. */
 function jsonFromText(text: string): unknown {
@@ -31,7 +49,7 @@ function jsonFromText(text: string): unknown {
 }
 
 /** Parses `claude -p --output-format json`: structured_output first, the final text as fallback. */
-export function parseCliOutput(stdout: string): ParsedCli {
+export function parseCliOutput<T>(stdout: string, schema: z.ZodType<T>): ParsedCli<T> {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout);
@@ -43,10 +61,10 @@ export function parseCliOutput(stdout: string): ParsedCli {
   const { is_error, result, session_id, structured_output } = cli.data;
   const base = session_id ? { sessionId: session_id } : {};
   if (is_error) return { ...base, error: result ?? 'claude reported an error' };
-  const parsed = CoderOutputSchema.safeParse(structured_output ?? jsonFromText(result ?? ''));
+  const parsed = schema.safeParse(structured_output ?? jsonFromText(result ?? ''));
   return parsed.success
     ? { ...base, output: parsed.data }
-    : { ...base, error: 'coder output does not match the contract' };
+    : { ...base, error: 'agent output does not match the contract' };
 }
 
 /**
@@ -63,34 +81,46 @@ export class ClaudeCodeRunner implements AgentRunner {
     this.#model = opts.model;
   }
 
-  async runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
+  runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
+    return this.#run(coderPrompt(input), CODER, opts);
+  }
+
+  runSecurity(input: SecurityInput, opts: RunOptions): Promise<SecurityRunResult> {
+    return this.#run(securityPrompt(input), SECURITY, opts);
+  }
+
+  async #run<T>(
+    prompt: string,
+    kind: { schema: z.ZodType<T>; retry: string; tools: string[] },
+    opts: RunOptions,
+  ): Promise<{ ok: true; output: T; log: string } | { ok: false; error: string; log: string }> {
     const deadline = Date.now() + opts.timeoutMs;
-    const first = await this.#invoke(['-p', coderPrompt(input)], opts, deadline);
-    let parsed = parseCliOutput(first.stdout);
+    const extra = [
+      '--json-schema',
+      JSON.stringify(z.toJSONSchema(kind.schema, { io: 'input' })),
+      ...kind.tools,
+    ];
+    const first = await this.#invoke(['-p', prompt, ...extra], opts, deadline);
+    let parsed = parseCliOutput(first.stdout, kind.schema);
     let log = first.log;
     // One retry for an invalid answer, in the same session so the work is not redone.
     if (!parsed.output && parsed.sessionId && !first.failed) {
-      const second = await this.#invoke(['-p', RETRY_PROMPT, '--resume', parsed.sessionId], opts, deadline);
+      const second = await this.#invoke(
+        ['-p', kind.retry, '--resume', parsed.sessionId, ...extra],
+        opts,
+        deadline,
+      );
       log += `\n--- retry ---\n${second.log}`;
-      parsed = parseCliOutput(second.stdout);
+      parsed = parseCliOutput(second.stdout, kind.schema);
     }
-    if (parsed.output) return { ok: true, output: parsed.output, log };
+    if (parsed.output !== undefined) return { ok: true, output: parsed.output, log };
     return { ok: false, error: first.failed ?? parsed.error ?? 'no output', log };
   }
 
   async #invoke(args: string[], opts: RunOptions, deadline: number) {
     const res = await runGroup(
       this.#bin,
-      [
-        ...args,
-        '--output-format',
-        'json',
-        '--json-schema',
-        OUTPUT_SCHEMA,
-        '--permission-mode',
-        'bypassPermissions',
-        ...(this.#model ? ['--model', this.#model] : []),
-      ],
+      [...args, '--output-format', 'json', ...(this.#model ? ['--model', this.#model] : [])],
       {
         cwd: opts.cwd,
         env: sandboxEnv({ agentAuth: true }),

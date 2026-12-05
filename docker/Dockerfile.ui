@@ -1,0 +1,28 @@
+# Local web UI (SvelteKit, adapter-node). git is needed for `git diff --stat` on the worktrees.
+FROM node:26-bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates tini \
+ && rm -rf /var/lib/apt/lists/*
+RUN npm install -g pnpm@12.26.0 && npm cache clean --force
+
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/core/package.json packages/core/
+COPY apps/factory/package.json apps/factory/
+COPY apps/ui/package.json apps/ui/
+# shortcut: dev dependencies stay in the image (vite build needs them), fine for a local tool.
+RUN pnpm install --frozen-lockfile --filter @factory/ui...
+COPY packages/core/src packages/core/src
+COPY apps/factory/src apps/factory/src
+COPY apps/ui apps/ui
+RUN pnpm --filter @factory/ui build
+
+USER node
+WORKDIR /app/apps/ui
+# The worktrees belong to the worker's user; the data dir is mounted read-only.
+ENV HOST=0.0.0.0 PORT=8080 NODE_ENV=production \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=*
+EXPOSE 8080
+ENTRYPOINT ["tini", "--"]
+CMD ["node", "build"]

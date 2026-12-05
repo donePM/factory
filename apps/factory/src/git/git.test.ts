@@ -5,7 +5,14 @@ import { createRemote } from '../../test/helpers/git.ts';
 import { ensureBareRepo, fetchOrigin, revParse } from './bare-repo.ts';
 import { git } from './exec.ts';
 import { ffPush, filesWithConflictMarkers, pushBranch, rebaseOnto, restartOnTarget } from './integrate.ts';
-import { changedFiles, commitAll, ensureWorktree, removeWorktree, resetWorktree } from './worktree.ts';
+import {
+  changedFiles,
+  commitAll,
+  diffStat,
+  ensureWorktree,
+  removeWorktree,
+  resetWorktree,
+} from './worktree.ts';
 
 describe('git layer', () => {
   let remote: Awaited<ReturnType<typeof createRemote>>;
@@ -50,6 +57,15 @@ describe('git layer', () => {
     await edit('database/migrations/001.sql', 'create table x();');
     expect(await commitAll(wt, 'add migration')).toMatch(/^[0-9a-f]{40}$/);
     expect(await changedFiles(wt, 'main')).toEqual(['database/migrations/001.sql']);
+    await git(wt, ['mv', 'src/app.txt', 'src/renamed.txt']);
+    await commitAll(wt, 'rename');
+    expect(await diffStat(wt, 'main')).toEqual({
+      files: [
+        { path: 'database/migrations/001.sql', added: 1, deleted: 0 },
+        { path: 'src/renamed.txt', added: 0, deleted: 0 },
+      ],
+      lines: 1,
+    });
   });
 
   it('ignores repository hooks in worker commits', async () => {

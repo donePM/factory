@@ -1,19 +1,20 @@
 # CLAUDE.md
 
-Software Factory (donePM). Verbindliche Doku: `docs/architecture/01–04`; bei Widerspruch gilt `04`.
+Software Factory (donePM). Verbindliche Doku: `docs/architecture/01–05`; bei Widerspruch gilt die höhere Nummer.
 
 ## Befehle
 
-- `pnpm lint` (Biome), `pnpm format`, `pnpm typecheck` (tsc 7, nur Prüfung), `pnpm test` (Vitest)
+- `pnpm lint` (Biome), `pnpm format`, `pnpm typecheck` (tsc 7, dazu svelte-check mit TS 6 für `apps/ui`), `pnpm test` (Vitest)
 - Tests brauchen Postgres: `docker compose up -d postgres`
 - CLI: `pnpm factory <befehl>` mit `DATABASE_URL`
 
 ## Struktur
 
 - `packages/core`: reine Logik ohne I/O (States, Übergangstabelle, Zod-Schemas, Budgets, Auto-Merge,
-  Scope). Wird in Slice 2 mit der UI geteilt.
+  Scope, Security-Verdict). Wird mit der UI geteilt.
 - `apps/factory`: Worker und CLI. `db/` (Leases, gefencte Übergänge, Locks), `git/`, `runner/`
   (Claude Code, Fake), `worker/` (ein Step pro State), `cli/`.
+- `apps/ui`: lokale Web-UI (SvelteKit), liest und handelt nur über `@factory/app/api`.
 - `db/migrations`: SQL, aufsteigend nummeriert; bestehende Migrationen nie ändern.
 - `apps/factory/test/e2e`: echte DB, echtes Git, Fake-Runner.
 

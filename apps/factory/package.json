@@ -2,6 +2,9 @@
   "name": "@factory/app",
   "private": true,
   "type": "module",
+  "exports": {
+    "./api": "./src/api.ts"
+  },
   "bin": {
     "factory": "./src/cli/main.ts"
   },

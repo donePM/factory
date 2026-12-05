@@ -68,6 +68,35 @@ export async function changedFiles(worktreePath: string, targetBranch: string): 
   return res.stdout.split('\0').filter(Boolean);
 }
 
+export type DiffStat = { files: { path: string; added: number; deleted: number }[]; lines: number };
+
+/**
+ * `git diff --numstat` of the branch against the target (merge base). Commit to commit, so it never
+ * writes the index and also works on the UI's read-only mount. Binary files count as 0 lines.
+ */
+export async function diffStat(worktreePath: string, targetBranch: string): Promise<DiffStat> {
+  const res = await git(worktreePath, [
+    'diff',
+    '--numstat',
+    '-z',
+    `refs/remotes/origin/${targetBranch}...HEAD`,
+  ]);
+  const files: DiffStat['files'] = [];
+  const parts = res.stdout.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(parts[i] ?? '');
+    if (!m) continue;
+    let path = m[3] ?? '';
+    if (!path) {
+      // A rename has an empty path here, followed by the old and the new path.
+      i += 2;
+      path = parts[i] ?? '';
+    }
+    files.push({ path, added: Number(m[1]) || 0, deleted: Number(m[2]) || 0 });
+  }
+  return { files, lines: files.reduce((n, f) => n + f.added + f.deleted, 0) };
+}
+
 /** Diff of the package branch against the target, for the coder prompt on re-loops. */
 export async function branchDiff(worktreePath: string, targetBranch: string): Promise<string> {
   return (await git(worktreePath, ['diff', `refs/remotes/origin/${targetBranch}...HEAD`])).stdout;
