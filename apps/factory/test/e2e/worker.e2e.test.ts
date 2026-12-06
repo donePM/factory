@@ -742,4 +742,51 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       actor: 'ui:test',
     });
   });
+  it('27: a planned PRD waits in READY while a running package overlaps its estimated files', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(pool, env.dataDir);
+    const blocker = await addItem(
+      pool,
+      env.project,
+      'Migration A',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+      ['database/**'],
+    );
+    await drain(deps);
+    expect(await stateOf(pool, blocker.id)).toBe('AWAITING_HUMAN_APPROVAL');
+
+    // No scope hints: only the planner's estimated files reveal the overlap.
+    const prd = await addItem(
+      pool,
+      env.project,
+      'Migration B',
+      fileBlock('database/migrations/002.sql', 'b;\n'),
+      [],
+      'prd',
+    );
+    await drain(deps);
+    expect(await stateOf(pool, prd.id)).toBe('READY');
+    expect(await reasons(pool, prd.id)).toEqual(['CREATED', 'CLAIMED_FROM_READY', 'SCOPE_WAIT']);
+    expect(await getPackage(pool, prd.id)).toMatchObject({
+      estimated_files_json: ['database/migrations/002.sql'],
+    });
+
+    // READY keeps the plan and keeps waiting, without another audit row or planner run.
+    await pool.query('UPDATE execution_packages SET available_at = now()');
+    await drain(deps);
+    expect(await reasons(pool, prd.id)).toEqual(['CREATED', 'CLAIMED_FROM_READY', 'SCOPE_WAIT']);
+    expect(deps.runner.calls).toHaveLength(1);
+
+    await approvePackage(pool, blocker.id.slice(0, 8), 'cli:test');
+    await runUntil(
+      deps,
+      async () =>
+        (await stateOf(pool, blocker.id)) === 'COMPLETED' &&
+        (await stateOf(pool, prd.id)) === 'AWAITING_HUMAN_APPROVAL',
+      [blocker.id, prd.id],
+    );
+    expect(deps.runner.plannerCalls).toHaveLength(1);
+    expect((await reasons(pool, prd.id)).slice(3, 4)).toEqual(['CLAIMED_FROM_READY']);
+    expect(deps.runner.calls.at(-1)?.plan).toContain('Migration B');
+  });
 });

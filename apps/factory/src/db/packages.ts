@@ -362,12 +362,15 @@ export async function lastReloop(db: Db, packageId: string): Promise<TransitionR
   return rows[0] ?? null;
 }
 
-/** Packages that hold work in progress in a project (for the scope overlap check). */
+/**
+ * Packages that hold work in progress in a project (for the scope overlap check). PLANNING only reads;
+ * ESCALATED and AWAITING_HUMAN_APPROVAL keep a branch that still has to land, so they block (doc 10 §1).
+ */
 export async function activePackages(db: Db, projectId: string, exceptId: string): Promise<PackageRow[]> {
   const { rows } = await db.query<PackageRow>(
     `SELECT * FROM execution_packages
       WHERE project_id = $1 AND id <> $2
-        AND state NOT IN ('READY', 'COMPLETED', 'FAILED', 'CANCELLED')`,
+        AND state NOT IN ('READY', 'PLANNING', 'COMPLETED', 'FAILED', 'CANCELLED')`,
     [projectId, exceptId],
   );
   return rows;

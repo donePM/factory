@@ -43,7 +43,7 @@ export type WorkerState = (typeof WORKER_STATES)[number];
  */
 const EDGES: Record<PackageState, readonly PackageState[]> = {
   READY: ['PLANNING', 'IMPLEMENTING'],
-  PLANNING: ['IMPLEMENTING'],
+  PLANNING: ['IMPLEMENTING', 'READY'],
   IMPLEMENTING: ['VERIFYING_LOCAL'],
   VERIFYING_LOCAL: ['IMPLEMENTING', 'SECURITY_REVIEW'],
   SECURITY_REVIEW: ['IMPLEMENTING', 'REVIEWING'],

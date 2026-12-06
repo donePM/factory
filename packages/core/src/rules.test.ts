@@ -3,7 +3,7 @@ import { decideMerge } from './automerge.ts';
 import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut } from './budgets.ts';
 import { CoderOutputSchema } from './contracts.ts';
 import { parseCommands, parsePolicy } from './policy.ts';
-import { literalPrefix, scopesOverlap } from './scope.ts';
+import { literalPrefix, packageScope, scopesOverlap } from './scope.ts';
 import { securityVerdict } from './security.ts';
 
 describe('policy', () => {
@@ -175,6 +175,14 @@ describe('scope', () => {
     expect(scopesOverlap(['app/Http/**'], ['app/HttpClient/**'])).toBe(false);
     expect(scopesOverlap([], ['app/**'])).toBe(false);
     expect(scopesOverlap(['*.css'], ['app/x.php'])).toBe(true);
+  });
+
+  it('adds the estimated files of a plan to the scope hints', () => {
+    expect(packageScope({ scope_hints_json: ['app/**'], estimated_files_json: ['db/1.sql'] })).toEqual([
+      'app/**',
+      'db/1.sql',
+    ]);
+    expect(packageScope({ scope_hints_json: [], estimated_files_json: null })).toEqual([]);
   });
 });
 
