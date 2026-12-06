@@ -44,6 +44,19 @@ export const ready: Step = async (ctx, pkg) => {
   const { wt, branch } = await openWorkspace(ctx, pkg, { fetch: true });
   // READY always starts from the target: a no-op for new packages, drops old commits after a reset/retry.
   await git(wt, ['reset', '--hard', `refs/remotes/origin/${pkg.target_branch}`], { signal: ctx.signal });
+  const patch = { branch_name: branch, worktree_path: wt, started_at: new Date() };
+
+  // A PRD without a plan is planned first; planning only reads, so it needs no scope check.
+  if (pkg.loop_type === 'PRD_FEATURE' && !pkg.execution_plan_markdown) {
+    return transition(pool, {
+      pkg,
+      to: 'PLANNING',
+      workerId: cfg.workerId,
+      reasonCode: 'CLAIMED_FROM_READY',
+      summary: `planning on ${branch}`,
+      patch,
+    });
+  }
 
   // Check and start under a per-project lock, so two workers cannot start overlapping packages at once.
   const client = await pool.connect();
@@ -62,7 +75,7 @@ export const ready: Step = async (ctx, pkg) => {
       ctx,
       pkg,
       { reason_code: 'CLAIMED_FROM_READY', summary: `worktree ready on ${branch}` },
-      { patch: { branch_name: branch, worktree_path: wt, started_at: new Date() } },
+      { patch },
     );
   } finally {
     await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]).catch(() => {});

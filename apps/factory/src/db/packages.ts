@@ -16,6 +16,7 @@ export type PackageRow = {
   id: string;
   project_id: string;
   depends_on_package_id: string | null;
+  parent_package_id: string | null;
   loop_type: 'SMALL_TASK' | 'PRD_FEATURE' | 'DEPENDABOT_BATCH' | 'PR_REMEDIATION';
   title: string;
   state: PackageState;
@@ -26,6 +27,10 @@ export type PackageRow = {
   pr_url: string | null;
   ux_review_required: boolean;
   scope_hints_json: string[];
+  /** PLANNING output (PRD_FEATURE); a sub-slice gets its slice plan at creation. */
+  execution_plan_markdown: string | null;
+  estimated_files_json: string[] | null;
+  ux_relevant: boolean;
   attempt_counters_json: unknown;
   escalation_context_json: unknown;
   lease_owner: string | null;
@@ -62,6 +67,9 @@ export type PackagePatch = Partial<{
   approved_at: Date | null;
   approved_by: string | null;
   ux_review_required: boolean;
+  execution_plan_markdown: string;
+  estimated_files_json: string[];
+  ux_relevant: boolean;
 }>;
 
 const PATCH_COLUMNS = new Set<string>([
@@ -74,6 +82,9 @@ const PATCH_COLUMNS = new Set<string>([
   'approved_at',
   'approved_by',
   'ux_review_required',
+  'execution_plan_markdown',
+  'estimated_files_json',
+  'ux_relevant',
 ]);
 
 function patchSql(patch: PackagePatch, firstParam: number): { sql: string; values: unknown[] } {
@@ -82,7 +93,8 @@ function patchSql(patch: PackagePatch, firstParam: number): { sql: string; value
   for (const [col, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     if (!PATCH_COLUMNS.has(col)) throw new Error(`column ${col} is not patchable`);
-    values.push(value);
+    // pg sends JS arrays as Postgres arrays; JSONB columns need them as JSON text.
+    values.push(Array.isArray(value) ? JSON.stringify(value) : value);
     parts.push(`${col} = $${firstParam + values.length - 1}`);
   }
   return { sql: parts.map((p) => `, ${p}`).join(''), values };
@@ -152,6 +164,8 @@ export type TransitionInput = {
   patch?: PackagePatch;
   /** Delay before the package is schedulable again; implies releasing the lease. */
   deferSeconds?: number;
+  /** More writes in the same transaction, after the fenced update (e.g. the sub-slices of a split). */
+  also?: (client: pg.PoolClient, updated: PackageRow) => Promise<void>;
 };
 
 /**
@@ -190,6 +204,7 @@ export async function transition(pool: pg.Pool, input: TransitionInput): Promise
       input.summary,
       input.context,
     );
+    await input.also?.(client, updated);
     return updated;
   });
 }

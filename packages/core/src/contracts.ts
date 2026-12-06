@@ -13,7 +13,17 @@ export const PlannerOutputSchema = z.object({
   plan_markdown: z.string().min(1),
   estimated_files: z.array(z.string()),
   ux_relevant: z.boolean(),
-  split_recommendations: z.array(z.unknown()),
+  /** Sub-slices, each mergeable on its own in this order (doc 03 §3, PLANNING). */
+  split_recommendations: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        plan_markdown: z.string().min(1),
+        estimated_files: z.array(z.string()),
+      }),
+    )
+    .max(6)
+    .default([]),
 });
 export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;
 

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeRunner, parseCliOutput } from './claude-code.ts';
 import { sandboxEnv } from './env.ts';
 import { FakeRunner, filesFromWorkItems } from './fake.ts';
-import { codeArchPrompt, coderPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
+import { codeArchPrompt, coderPrompt, plannerPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
 import type { CoderInput } from './types.ts';
 
 const input = (over: Partial<CoderInput> = {}): CoderInput => ({
@@ -16,6 +16,7 @@ const input = (over: Partial<CoderInput> = {}): CoderInput => ({
   diff: '',
   reloop: null,
   attempt: 1,
+  plan: null,
   ...over,
 });
 const good = { summary: 'done', changed_files: ['src/a.txt'], notes: '' };
@@ -194,6 +195,34 @@ esac
     expect(args).toContain('Read,Grep,Glob');
     expect(args).toContain('dontAsk');
     expect(args.join('\n')).toContain('WCAG');
+  });
+
+  it('puts the plan into the coder prompt and the split rule into the planner prompt', () => {
+    expect(coderPrompt(input({ plan: 'step one' }))).toContain('## Plan\n\nstep one');
+    expect(coderPrompt(input())).not.toContain('## Plan');
+    const p = plannerPrompt({ packageId: 'p1', title: 'Profile', workItems: input().workItems, maxFiles: 8 });
+    for (const s of ['Profile', 'Make it work.', 'more than 8 files', 'split_recommendations']) {
+      expect(p).toContain(s);
+    }
+  });
+
+  it('claude runner gives the planner only read-only tools', async () => {
+    const bin = join(dir, 'claude-plan');
+    const argsDump = join(dir, 'args.txt');
+    const plan = { plan_markdown: 'p', estimated_files: ['a'], ux_relevant: false };
+    await writeFile(
+      bin,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsDump}\necho '${JSON.stringify({ structured_output: plan })}'\n`,
+    );
+    await chmod(bin, 0o755);
+    const res = await new ClaudeCodeRunner({ bin }).runPlanner(
+      { packageId: 'p1', title: 't', workItems: [], maxFiles: 8 },
+      { cwd: dir, signal, timeoutMs: 5000 },
+    );
+    expect(res).toMatchObject({ ok: true, output: { ...plan, split_recommendations: [] } });
+    const args = (await readFile(argsDump, 'utf8')).split('\n');
+    expect(args).toContain('Read,Grep,Glob');
+    expect(args).toContain('dontAsk');
   });
 
   it('claude runner reports a timeout as a failed run', async () => {

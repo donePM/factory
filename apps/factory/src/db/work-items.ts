@@ -6,14 +6,16 @@ import { withTx } from './pool.ts';
 import type { ProjectRow } from './projects.ts';
 
 /**
- * `factory item add`: one manual work item and its SMALL_TASK package (decision 13), atomically.
- * target_branch comes from the project, not from the column default.
+ * `factory item add`: one manual work item and its package (decision 13), atomically: SMALL_TASK, or
+ * PRD_FEATURE for kind prd. target_branch comes from the project, not from the column default.
  */
 export async function createManualItem(
   pool: pg.Pool,
   project: ProjectRow,
-  item: { title: string; body: string; scopeHints: string[]; dependsOn?: string },
+  item: { title: string; body: string; scopeHints: string[]; dependsOn?: string; kind?: 'task' | 'prd' },
 ): Promise<{ workItemId: string; pkg: PackageRow }> {
+  const kind = item.kind ?? 'task';
+  const loopType: LoopType = kind === 'prd' ? 'PRD_FEATURE' : 'SMALL_TASK';
   return withTx(pool, async (client) => {
     const source = await client.query<{ id: string }>(
       `WITH existing AS (
@@ -30,7 +32,7 @@ export async function createManualItem(
     const wi = await client.query<{ id: string }>(
       `INSERT INTO work_items (project_id, ingest_source_id, external_id, item_kind, title, body_markdown,
                                content_hash, status, suggested_loop_type, scope_hints_json)
-       VALUES ($1, $2, $3, 'task', $4, $5, $6, 'PACKAGED', 'SMALL_TASK', $7) RETURNING id`,
+       VALUES ($1, $2, $3, $8, $4, $5, $6, 'PACKAGED', $9, $7) RETURNING id`,
       [
         project.id,
         source.rows[0]?.id,
@@ -39,11 +41,13 @@ export async function createManualItem(
         item.body,
         contentHash,
         JSON.stringify(item.scopeHints),
+        kind,
+        loopType,
       ],
     );
     const workItemId = wi.rows[0]?.id as string;
     const pkg = await insertPackage(client, project, {
-      loopType: 'SMALL_TASK',
+      loopType,
       title: item.title,
       scopeHints: item.scopeHints,
       itemIds: [workItemId],
@@ -62,13 +66,20 @@ type NewPackage = {
   itemIds: string[];
   dependsOn?: string | undefined;
   actor: string;
+  /** Sub-slice of a split PRD: its parent, its slice plan and files, every item as sub_slice. */
+  slice?: { parentId: string; plan: string; estimatedFiles: string[]; uxRelevant: boolean };
 };
 
-async function insertPackage(client: pg.PoolClient, project: ProjectRow, p: NewPackage): Promise<PackageRow> {
+async function insertPackage(
+  client: pg.PoolClient,
+  project: Pick<ProjectRow, 'id' | 'default_branch'>,
+  p: NewPackage,
+): Promise<PackageRow> {
   const { rows } = await client.query<PackageRow>(
     `INSERT INTO execution_packages (project_id, loop_type, title, target_branch, scope_hints_json,
-                                     depends_on_package_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+                                     depends_on_package_id, parent_package_id, execution_plan_markdown,
+                                     estimated_files_json, ux_relevant)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [
       project.id,
       p.loopType,
@@ -76,17 +87,70 @@ async function insertPackage(client: pg.PoolClient, project: ProjectRow, p: NewP
       project.default_branch,
       JSON.stringify(p.scopeHints),
       p.dependsOn ?? null,
+      p.slice?.parentId ?? null,
+      p.slice?.plan ?? null,
+      p.slice ? JSON.stringify(p.slice.estimatedFiles) : null,
+      p.slice?.uxRelevant ?? false,
     ],
   );
   const pkg = rows[0] as PackageRow;
   await client.query(
     `INSERT INTO package_work_items (package_id, work_item_id, relation_role)
-     SELECT $1, id, CASE WHEN ord = 1 THEN 'primary' ELSE 'bundled' END
+     SELECT $1, id, CASE WHEN $3 THEN 'sub_slice' WHEN ord = 1 THEN 'primary' ELSE 'bundled' END
        FROM unnest($2::uuid[]) WITH ORDINALITY AS t(id, ord)`,
-    [pkg.id, p.itemIds],
+    [pkg.id, p.itemIds, p.slice !== undefined],
   );
   await insertTransition(client, pkg.id, null, 'READY', p.actor, 'CREATED', 'package created');
   return pkg;
+}
+
+/**
+ * Split of a PRD (PLANNING): one PRD_FEATURE package per slice on the parent's target, with the
+ * parent's work items. The slices run in order: the first inherits the parent's dependency, each
+ * next one waits for the one before, and packages that waited for the parent wait for the last.
+ * Runs inside the parent's transition to CANCELLED, so a crash leaves either both or neither.
+ */
+export async function insertSubSlices(
+  client: pg.PoolClient,
+  parent: PackageRow,
+  slices: { title: string; plan_markdown: string; estimated_files: string[] }[],
+  uxRelevant: boolean,
+  actor: string,
+): Promise<PackageRow[]> {
+  const { rows } = await client.query<{ work_item_id: string }>(
+    `SELECT work_item_id FROM package_work_items WHERE package_id = $1 ORDER BY relation_role`,
+    [parent.id],
+  );
+  const itemIds = rows.map((r) => r.work_item_id);
+  const created: PackageRow[] = [];
+  for (const slice of slices) {
+    created.push(
+      await insertPackage(
+        client,
+        { id: parent.project_id, default_branch: parent.target_branch },
+        {
+          loopType: 'PRD_FEATURE',
+          title: slice.title,
+          scopeHints: slice.estimated_files,
+          itemIds,
+          dependsOn: created.at(-1)?.id ?? parent.depends_on_package_id ?? undefined,
+          actor,
+          slice: {
+            parentId: parent.id,
+            plan: slice.plan_markdown,
+            estimatedFiles: slice.estimated_files,
+            uxRelevant,
+          },
+        },
+      ),
+    );
+  }
+  await client.query(
+    `UPDATE execution_packages SET depends_on_package_id = $2
+      WHERE depends_on_package_id = $1 AND parent_package_id IS DISTINCT FROM $1`,
+    [parent.id, created.at(-1)?.id],
+  );
+  return created;
 }
 
 /**

@@ -9,6 +9,7 @@ import { getPackage, listTransitions, type PackageRow } from '../../src/db/packa
 import { insertProject, type ProjectRow } from '../../src/db/projects.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
 import {
+  type FakePlannerScript,
   type FakeReviewerScript,
   FakeRunner,
   type FakeScript,
@@ -53,11 +54,12 @@ export function workerDeps(
   over: Partial<WorkerConfig> = {},
   security?: FakeSecurityScript,
   reviewer?: FakeReviewerScript,
+  planner?: FakePlannerScript,
 ): WorkerDeps & { runner: FakeRunner } {
   return {
     pool,
     log: pino({ level: process.env.TEST_LOG ?? 'silent' }),
-    runner: new FakeRunner(script, security, reviewer),
+    runner: new FakeRunner(script, security, reviewer, planner),
     cfg: {
       databaseUrl: '',
       dataDir,
@@ -83,7 +85,8 @@ export const addItem = async (
   title: string,
   body = '',
   scopeHints: string[] = [],
-): Promise<PackageRow> => (await createManualItem(pool, project, { title, body, scopeHints })).pkg;
+  kind: 'task' | 'prd' = 'task',
+): Promise<PackageRow> => (await createManualItem(pool, project, { title, body, scopeHints, kind })).pkg;
 
 export const fileBlock = (path: string, content: string) => `\`\`\`file:${path}\n${content}\`\`\``;
 
