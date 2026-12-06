@@ -13,9 +13,11 @@ Postgres ist die einzige Quelle der Wahrheit (Leases, State Machine, Audit-Log i
 - Entscheidungen in Slice 2: [`docs/architecture/05-slice-2-decisions.md`](docs/architecture/05-slice-2-decisions.md)
 - Entscheidungen in Slice 3: [`docs/architecture/06-slice-3-decisions.md`](docs/architecture/06-slice-3-decisions.md)
 - Entscheidungen in Slice 4: [`docs/architecture/07-slice-4-decisions.md`](docs/architecture/07-slice-4-decisions.md)
+- GitHub App und Login: [`docs/architecture/08-github-app-decisions.md`](docs/architecture/08-github-app-decisions.md)
+- Entscheidungen in Slice 5: [`docs/architecture/09-slice-5-decisions.md`](docs/architecture/09-slice-5-decisions.md)
 - Roadmap Slice 4–6: [`docs/architecture/04-roadmap-slices-4-to-6.md`](docs/architecture/04-roadmap-slices-4-to-6.md)
 
-## Stand: Slice 4
+## Stand: Slice 5
 
 CLI, Worker und lokale Web-UI für `SMALL_TASK`-, `PRD_FEATURE`-, `PR_REMEDIATION`- und
 `DEPENDABOT_BATCH`-Pakete: `READY → IMPLEMENTING →
@@ -23,6 +25,14 @@ VERIFYING_LOCAL → SECURITY_REVIEW → REVIEWING → AWAITING_INTEGRATION → I
 Re-Loops bei Verify-Fehlern, Security- und Review-Findings und Rebase-Konflikten, Budgets,
 PR-Size-Guardrails, Eskalation, Reset und menschlicher Freigabe. Tickets kommen per Hand, aus GitHub
 (Issues, PRs) oder aus Jira. Pakete ohne Auto-Merge bekommen einen GitHub-PR.
+
+Neu in Slice 5 (Web-UI):
+
+- Startseite mit Kacheln pro Projekt: aktiv, wartet, eskaliert, Vorschläge, Outbox.
+- Eskalierte Pakete: neu planen (Rescope), aufteilen (Split) oder nach eigenem Fix auf dem Branch
+  fortsetzen.
+- Gruppierungsvorschläge unter `/suggestions` annehmen oder verwerfen.
+- Pro Projekt (`/projects/<slug>`) `commands_json`, `policy_json` und die Sources bearbeiten.
 
 Neu in Slice 4:
 
@@ -71,9 +81,9 @@ merged die Factory `SMALL_TASK`-Pakete automatisch, außer sie ändern `database
 docker compose --profile ui up -d --build factory-ui
 ```
 
-Dann http://127.0.0.1:8080 öffnen: alle Pakete mit State und Zählern, pro Paket die Transition-Historie,
-Security-Reviews, `git diff --stat`, Eskalationsdetails mit Log und die Buttons Approve, Retry, Reset und
-Abort. Die UI hängt nur an `127.0.0.1`; wer einen anderen Port nimmt, muss `ORIGIN` im Compose
+Dann http://127.0.0.1:8080 öffnen: Projekt-Kacheln, alle Pakete mit State und Zählern, pro Paket die
+Transition-Historie, Reviews, `git diff --stat`, Eskalationsdetails mit Log und die Buttons Approve, Retry, Reset und
+Abort, bei Eskalation die Workbench (siehe [Dokument 09](docs/architecture/09-slice-5-decisions.md)). Die UI hängt nur an `127.0.0.1`; wer einen anderen Port nimmt, muss `ORIGIN` im Compose
 mitändern, sonst lehnt sie Formulare mit 403 ab. Ohne GitHub App hat sie keinen Login; mit App (siehe
 [GitHub App](#github-app-empfohlen)) melden sich nur die Logins aus `FACTORY_UI_ALLOWED_USERS` an, und
 Aktionen erscheinen als `github:<login>` in der Historie.

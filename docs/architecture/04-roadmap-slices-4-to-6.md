@@ -20,14 +20,14 @@ Ziel: Über den einfachen `SMALL_TASK`-Pfad hinaus sollen komplexe PRDs, bestehe
 ## Slice 5: Interaktives UI-Cockpit (`ui-sdk.dev`) & Policy-Verwaltung
 Ziel: Vollständige Bedienbarkeit für Human-on-the-Loop-Ausnahmen, Gruppierungsvorschläge, Projekt-Policies und Diff-Übergabe.
 
-- [ ] **Frontend-Ausbau mit TypeScript + `ui-sdk.dev`:**
+- [x] **Frontend-Ausbau mit TypeScript + `ui-sdk.dev`:**
   - Multi-Projekt-Switcher mit Live-Status-Übersicht (aktive Pakete, offene PRs, Eskalationen, Outbox-Queue).
   - **Eskalations-Workbench (`ESCALATED`):** Zeigt `escalation_context_json`, letzte `state_transitions`, Test-/Review-Findings sowie konkrete Aktions-Buttons (*Mit Hinweis neu starten*, *Scope verkleinern / Split*, *Manuellen Fix übernehmen & fortsetzen*, *Abbrechen*).
   - **Freigabe-Ansicht (`AWAITING_HUMAN_APPROVAL`):** Zeigt `git diff --stat`, geänderte Dateien, Security- & UX-Review-Berichte (inkl. `axe-core`-Ergebnis / Screenshots), Kopier-Befehl für lokalen PhpStorm-Checkout (`git fetch && git switch ...`) und *Approve & Merge*-Button.
   - **Gruppierungsvorschläge (`grouping_suggestions`):** Liste der vom System erkannten Bündelungsmöglichkeiten im `preserve`-Modus (z. B. Jira) mit *Vorschlag annehmen (Paket schnüren)* oder *Verwerfen*.
-- [ ] **Projekt- & Policy-Editor in der UI:**
+- [x] **Projekt- & Policy-Editor in der UI:**
   - Formular-/JSON-Editor für `commands_json`, `policy_json` (Budgets, Cool-Down, Auto-Merge-Pfade, UI-Trigger) und `project_ingest_sources` (`ownership_rules_json`).
-- [ ] **Optional: GitHub App & „Login with GitHub“ (Ergänzung, standardmäßig aus):**
+- [x] **Optional: GitHub App & „Login with GitHub“ (Ergänzung, standardmäßig aus):**
   - **GitHub App für den Worker** statt Fine-grained PAT: Einrichtung per Manifest-Flow, nur der Private Key liegt in der Worker-ENV. Der Worker holt kurzlebige Installation-Tokens (1 h) je Repo. PRs kommen von `factory[bot]`, der User kann sie also selbst approven. Rechte: `contents`, `pull_requests` (write), `issues`, `checks`, `statuses` (read). Webhooks können das Polling später ersetzen.
   - **UI-Login mit GitHub (OAuth der App):** dient nur der Identität (`approved_by` in `state_transitions`) und dem Projekt-Assistenten (Repo aus den Installationen wählen, Source anlegen). Der Worker arbeitet nie mit dem User-Token.
   - Leitplanken: Session-Cookie mit CSRF-Schutz, keine Tokens in der DB oder in `config_json`; der Credential-Helper für Installation-Tokens steht nie in `sandboxEnv`. Ohne konfigurierte App bleibt alles wie bisher (PAT, kein Login).
