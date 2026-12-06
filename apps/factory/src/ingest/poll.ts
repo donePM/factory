@@ -47,7 +47,7 @@ async function fetchSource(deps: WorkerDeps, project: Project, s: SourceRow): Pr
     return fetchJiraIssues(deps.jira, JiraSourceConfigSchema.parse(s.config_json), s.sync_cursor);
   }
   if (!deps.github) {
-    deps.log.warn({ source: s.id }, 'github source skipped: GITHUB_TOKEN not set');
+    deps.log.warn({ source: s.id }, 'github source skipped: neither the GitHub App nor GITHUB_TOKEN is set');
     return null;
   }
   const repo =

@@ -12,7 +12,7 @@ export type WorkerDeps = {
   cfg: WorkerConfig;
   runner: AgentRunner;
   log: Logger;
-  /** Set when GITHUB_TOKEN is: PRs are opened and merged events sent; without it the local flow stays as is. */
+  /** Set when the GitHub App or GITHUB_TOKEN is: PRs are opened and merged events sent; else the local flow stays. */
   github?: GithubDeps;
   /** Set when JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are: jira sources are polled. */
   jira?: JiraDeps;

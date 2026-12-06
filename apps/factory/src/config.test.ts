@@ -36,4 +36,14 @@ describe('worker config', () => {
     expect(cfg.ingestSeconds).toBe(60);
     expect(loadWorkerConfig(base).jira).toBeUndefined();
   });
+
+  it('reads the GitHub App as id plus absolute key path, both or neither', () => {
+    expect(() => loadWorkerConfig({ ...base, GITHUB_APP_ID: '1' })).toThrow(/GITHUB_APP_PRIVATE_KEY_PATH/);
+    expect(() =>
+      loadWorkerConfig({ ...base, GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY_PATH: 'key.pem' }),
+    ).toThrow(/absolute/);
+    const cfg = loadWorkerConfig({ ...base, GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY_PATH: '/k/app.pem' });
+    expect(cfg.githubApp).toEqual({ appId: '1', privateKeyPath: '/k/app.pem' });
+    expect(loadWorkerConfig(base).githubApp).toBeUndefined();
+  });
 });

@@ -18,6 +18,7 @@ import { createPool } from '../db/pool.ts';
 import { findProject, insertProject } from '../db/projects.ts';
 import { addSource, listSources, SOURCE_TYPES, type SourceType } from '../db/sources.ts';
 import { createManualItem } from '../db/work-items.ts';
+import { installationTokens } from '../egress/github-app.ts';
 import { createRunner } from '../runner/index.ts';
 import { runWorker } from '../worker/run.ts';
 import { approvePackage, cancelPackage, resetPackage, retryPackage } from './actions.ts';
@@ -257,6 +258,13 @@ program
     const pool = createPool(cfg.databaseUrl, 4);
     const stop = new AbortController();
     for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => stop.abort());
+    // The App wins over a PAT; its key is read once here and stays in this process (doc 08).
+    const githubToken = cfg.githubApp
+      ? installationTokens({
+          appId: cfg.githubApp.appId,
+          privateKey: await readFile(cfg.githubApp.privateKeyPath, 'utf8'),
+        })
+      : cfg.githubToken;
     try {
       await runWorker(
         {
@@ -264,7 +272,7 @@ program
           cfg,
           log,
           runner: createRunner(cfg.runner, cfg.model ? { model: cfg.model } : {}),
-          ...(cfg.githubToken ? { github: { token: cfg.githubToken } } : {}),
+          ...(githubToken ? { github: { token: githubToken } } : {}),
           ...(cfg.jira ? { jira: cfg.jira } : {}),
         },
         stop.signal,

@@ -18,10 +18,18 @@ const WorkerEnvSchema = z
     ANTHROPIC_API_KEY: z.string().optional(),
     // Ingest and egress credentials: read by the worker only, never passed to the agent or projects.
     GITHUB_TOKEN: z.string().optional(),
+    GITHUB_APP_ID: z.string().regex(/^\d+$/, 'GITHUB_APP_ID is the numeric App ID').optional(),
+    GITHUB_APP_PRIVATE_KEY_PATH: z
+      .string()
+      .startsWith('/', 'GITHUB_APP_PRIVATE_KEY_PATH must be an absolute path')
+      .optional(),
     JIRA_BASE_URL: z.url().optional(),
     JIRA_EMAIL: z.string().optional(),
     JIRA_API_TOKEN: z.string().optional(),
     INGEST_INTERVAL_SECONDS: seconds(60),
+  })
+  .refine((e) => !e.GITHUB_APP_ID === !e.GITHUB_APP_PRIVATE_KEY_PATH, {
+    message: 'GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH go together',
   })
   .refine((e) => !e.JIRA_BASE_URL || (e.JIRA_EMAIL && e.JIRA_API_TOKEN), {
     message: 'JIRA_BASE_URL needs JIRA_EMAIL and JIRA_API_TOKEN',
@@ -44,6 +52,8 @@ export type WorkerConfig = {
   /** Wait before retrying a package that is blocked by scope overlap or a held branch lock. */
   waitSeconds: number;
   githubToken: string | undefined;
+  /** Takes precedence over githubToken: PRs come from the App's bot (doc 08). */
+  githubApp: { appId: string; privateKeyPath: string } | undefined;
   jira: { baseUrl: string; email: string; apiToken: string } | undefined;
   ingestSeconds: number;
 };
@@ -63,6 +73,10 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     agentTimeoutSeconds: e.AGENT_TIMEOUT_SECONDS,
     waitSeconds: 15,
     githubToken: e.GITHUB_TOKEN,
+    githubApp:
+      e.GITHUB_APP_ID && e.GITHUB_APP_PRIVATE_KEY_PATH
+        ? { appId: e.GITHUB_APP_ID, privateKeyPath: e.GITHUB_APP_PRIVATE_KEY_PATH }
+        : undefined,
     jira:
       e.JIRA_BASE_URL && e.JIRA_EMAIL && e.JIRA_API_TOKEN
         ? { baseUrl: e.JIRA_BASE_URL.replace(/\/+$/, ''), email: e.JIRA_EMAIL, apiToken: e.JIRA_API_TOKEN }
