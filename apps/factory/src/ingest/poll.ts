@@ -4,13 +4,14 @@ import {
   groupingSuggestions,
   isOwned,
   JiraSourceConfigSchema,
+  type LoopType,
   OwnershipRulesSchema,
 } from '@factory/core';
 import { hydrateProject, listProjects, type Project } from '../db/projects.ts';
 import { listSources, type SourceRow } from '../db/sources.ts';
 import { parseGithubRepo } from '../egress/github.ts';
 import type { WorkerDeps } from '../worker/context.ts';
-import { fetchDependabotPrs, fetchGithubIssues } from './github.ts';
+import { fetchGithubIssues, fetchGithubPrs } from './github.ts';
 import { fetchJiraIssues } from './jira.ts';
 import type { FetchResult, IngestItem } from './types.ts';
 
@@ -53,9 +54,15 @@ async function fetchSource(deps: WorkerDeps, project: Project, s: SourceRow): Pr
     GithubSourceConfigSchema.parse(s.config_json).repo ??
     (deps.github.repoOf ?? parseGithubRepo)(project.repo_url);
   if (!repo) throw new Error(`no github repo for ${project.repo_url}; set config.repo`);
-  const fetcher = s.source_type === 'github_prs' ? fetchDependabotPrs : fetchGithubIssues;
+  const fetcher = s.source_type === 'github_prs' ? fetchGithubPrs : fetchGithubIssues;
   return fetcher(deps.github, repo, s.sync_cursor);
 }
+
+const LOOP_BY_KIND: Record<string, LoopType> = {
+  dependabot_pr: 'DEPENDABOT_BATCH',
+  pr: 'PR_REMEDIATION',
+  prd: 'PRD_FEATURE',
+};
 
 /** Statuses an external update may still move; PACKAGED and later belong to the package. */
 const OPEN_STATUSES = ['INGESTED', 'QUEUED_FOR_BUNDLING', 'IGNORED_OWNERSHIP', 'CANCELLED'];
@@ -69,6 +76,9 @@ async function upsertAll(
   const rules = OwnershipRulesSchema.parse(s.ownership_rules_json);
   const fresh: { id: string; labels: string[] }[] = [];
   for (const item of items) {
+    // A prd label makes an issue or story a PRD (planned, maybe split) instead of a small task.
+    const kind =
+      item.kind !== 'dependabot_pr' && item.kind !== 'pr' && item.labels.includes('prd') ? 'prd' : item.kind;
     const status = item.closed
       ? 'CANCELLED'
       : !isOwned(rules, item)
@@ -83,16 +93,18 @@ async function upsertAll(
     const { rows } = await deps.pool.query<{ id: string; inserted: boolean; status: string }>(
       `INSERT INTO work_items (project_id, ingest_source_id, external_id, external_url, item_kind, title,
                                body_markdown, content_hash, external_assignee, external_status, labels_json,
-                               raw_payload_json, status, suggested_loop_type, external_created_at)
+                               raw_payload_json, status, suggested_loop_type, external_created_at,
+                               external_assignees_json, external_closed)
        SELECT $1::uuid, $2::uuid, $3::text, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13::text, $14,
-              $15::timestamptz
+              $15::timestamptz, $17::jsonb, $18
         WHERE $13::text <> 'CANCELLED' OR EXISTS (
           SELECT 1 FROM work_items WHERE project_id = $1::uuid AND ingest_source_id = $2::uuid AND external_id = $3::text)
        ON CONFLICT (project_id, ingest_source_id, external_id) DO UPDATE SET
          external_url = EXCLUDED.external_url, title = EXCLUDED.title, body_markdown = EXCLUDED.body_markdown,
          content_hash = EXCLUDED.content_hash, external_assignee = EXCLUDED.external_assignee,
          external_status = EXCLUDED.external_status, labels_json = EXCLUDED.labels_json,
-         raw_payload_json = EXCLUDED.raw_payload_json,
+         raw_payload_json = EXCLUDED.raw_payload_json, external_assignees_json = EXCLUDED.external_assignees_json,
+         external_closed = EXCLUDED.external_closed,
          status = CASE WHEN work_items.status = ANY($16::text[]) THEN EXCLUDED.status ELSE work_items.status END
        WHERE work_items.content_hash <> EXCLUDED.content_hash
           OR (work_items.status = ANY($16::text[]) AND work_items.status <> EXCLUDED.status)
@@ -102,7 +114,7 @@ async function upsertAll(
         s.id,
         item.externalId,
         item.url,
-        item.kind,
+        kind,
         item.title,
         item.body,
         hash,
@@ -111,9 +123,11 @@ async function upsertAll(
         JSON.stringify(item.labels),
         JSON.stringify(item.raw),
         status,
-        item.kind === 'dependabot_pr' ? 'DEPENDABOT_BATCH' : 'SMALL_TASK',
+        LOOP_BY_KIND[kind] ?? 'SMALL_TASK',
         item.createdAt,
         OPEN_STATUSES,
+        JSON.stringify(item.assignees),
+        item.closed,
       ],
     );
     const row = rows[0];

@@ -1,10 +1,12 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ReviewerKind, ReviewerOutput, SecurityOutput } from '@factory/core';
+import type { PlannerOutput, ReviewerKind, ReviewerOutput, SecurityOutput } from '@factory/core';
 import type {
   AgentRunner,
   CoderInput,
+  PlannerInput,
+  PlannerRunResult,
   ReviewerInput,
   ReviewerRunResult,
   RunOptions,
@@ -29,7 +31,20 @@ export type FakeReviewerScript = (
   input: ReviewerInput,
 ) => ReviewerOutput | { fail: string };
 
+/** What the fake planner answers: a plan, or a failed run. */
+export type FakePlannerScript = (input: PlannerInput) => PlannerOutput | { fail: string };
+
 const FILE_BLOCK = /```file:([^\n`]+)\n([\s\S]*?)```/g;
+
+/** Default plan: the work items as the plan, their file blocks as the estimated files, no split. */
+export const planFromWorkItems: FakePlannerScript = (input) => ({
+  plan_markdown: input.workItems.map((w) => `### ${w.title}\n\n${w.body}`).join('\n\n') || input.title,
+  estimated_files: input.workItems.flatMap((w) =>
+    [...w.body.matchAll(FILE_BLOCK)].map((m) => (m[1] ?? '').trim()),
+  ),
+  ux_relevant: false,
+  split_recommendations: [],
+});
 
 /** Default script: work item bodies carry the change as ```file:<path> blocks (CLI smoke tests without an LLM). */
 export const filesFromWorkItems: FakeScript = (input) => {
@@ -45,18 +60,29 @@ export class FakeRunner implements AgentRunner {
   readonly calls: CoderInput[] = [];
   readonly securityCalls: SecurityInput[] = [];
   readonly reviewerCalls: { kind: ReviewerKind; input: ReviewerInput }[] = [];
+  readonly plannerCalls: PlannerInput[] = [];
   readonly #script: FakeScript;
   readonly #security: FakeSecurityScript;
   readonly #reviewer: FakeReviewerScript;
+  readonly #planner: FakePlannerScript;
 
   constructor(
     script: FakeScript = filesFromWorkItems,
     security: FakeSecurityScript = () => ({ decision: 'PASS', findings: [] }),
     reviewer: FakeReviewerScript = () => ({ decision: 'PASSED', findings: [] }),
+    planner: FakePlannerScript = planFromWorkItems,
   ) {
     this.#script = script;
     this.#security = security;
     this.#reviewer = reviewer;
+    this.#planner = planner;
+  }
+
+  async runPlanner(input: PlannerInput): Promise<PlannerRunResult> {
+    this.plannerCalls.push(input);
+    const res = this.#planner(input);
+    if ('fail' in res) return { ok: false, error: res.fail, log: `fake planner: ${res.fail}` };
+    return { ok: true, output: res, log: `fake planner: ${JSON.stringify(res)}` };
   }
 
   async runReviewer(kind: ReviewerKind, input: ReviewerInput): Promise<ReviewerRunResult> {

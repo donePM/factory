@@ -6,6 +6,7 @@ import { approvePackage, resetPackage, retryPackage } from '../../src/cli/action
 import { listOutbox } from '../../src/db/outbox.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
 import { listReviews } from '../../src/db/reviews.ts';
+import { createManualItem } from '../../src/db/work-items.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { git } from '../../src/git/exec.ts';
 import { backgroundTick, runOnce } from '../../src/worker/run.ts';
@@ -490,7 +491,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       payload_json: { repo: 'o/r', head: branch, base: 'main' },
     });
 
-    // A second PR would exceed the limit: the package waits without holding the branch lock.
+    // A second PR would exceed the limit: the package waits in READY (backpressure, decision 07).
     const second = await addItem(
       pool,
       env.project,
@@ -498,7 +499,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       fileBlock('database/migrations/002.sql', 'b;\n'),
     );
     await drain(deps);
-    expect(await stateOf(pool, second.id)).toBe('INTEGRATING');
+    expect(await stateOf(pool, second.id)).toBe('READY');
     expect(await reasons(pool, second.id)).toContain('PR_LIMIT_REACHED');
     expect(await outbox(second.id, 'OPEN_PR')).toBeUndefined();
     expect((await pool.query('SELECT 1 FROM branch_locks')).rowCount).toBe(0);
@@ -534,5 +535,133 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
     expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
     expect(calls.every((c) => c.auth === 'Bearer t')).toBe(true);
+  });
+
+  it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {
+    env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
+    const deps = workerDeps(pool, env.dataDir);
+    const first = await addItem(
+      pool,
+      env.project,
+      'Migration',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+    );
+    await drain(deps);
+    expect(await stateOf(pool, first.id)).toBe('AWAITING_HUMAN_APPROVAL');
+
+    const second = await addItem(pool, env.project, 'Small', fileBlock('src/small.txt', 's\n'));
+    for (let i = 0; i < 3; i++) {
+      await pool.query('UPDATE execution_packages SET available_at = now()');
+      await drain(deps);
+    }
+    expect(await stateOf(pool, second.id)).toBe('READY');
+    // One audit row for the whole wait, not one per retry.
+    expect(await reasons(pool, second.id)).toEqual(['CREATED', 'PR_LIMIT_REACHED']);
+    expect(deps.runner.calls).toHaveLength(1);
+
+    await approvePackage(pool, first.id.slice(0, 8), 'cli:test');
+    await runUntil(
+      deps,
+      async () =>
+        (await stateOf(pool, first.id)) === 'COMPLETED' && (await stateOf(pool, second.id)) === 'COMPLETED',
+      [first.id, second.id],
+    );
+    expect(await env.remote.show('main', 'src/small.txt')).toBe('s');
+  });
+
+  it('23: plans a PRD feature first and hands the plan to the coder', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(pool, env.dataDir);
+    const pkg = await addItem(pool, env.project, 'Profile', fileBlock('src/profile.txt', 'p\n'), [], 'prd');
+    expect(pkg.loop_type).toBe('PRD_FEATURE');
+    await drain(deps);
+
+    // PRD_FEATURE is not in auto_merge.allowed_loop_types: it waits for a human.
+    expect(await stateOf(pool, pkg.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    expect((await reasons(pool, pkg.id)).slice(0, 4)).toEqual([
+      'CREATED',
+      'CLAIMED_FROM_READY',
+      'PLANNED',
+      'AGENT_DONE',
+    ]);
+    expect(deps.runner.plannerCalls).toHaveLength(1);
+    expect(deps.runner.plannerCalls[0]?.maxFiles).toBe(8);
+    expect(deps.runner.calls[0]?.plan).toContain('Profile');
+    expect(await getPackage(pool, pkg.id)).toMatchObject({
+      execution_plan_markdown: expect.stringContaining('Profile'),
+      estimated_files_json: ['src/profile.txt'],
+      ux_relevant: false,
+    });
+  });
+
+  it('24: splits a PRD above max_files into chained sub-slices', async () => {
+    env = await setupProject(pool, {
+      policy: { pr_and_integration: { pr_size_guardrails: { max_files: 2 } } },
+    });
+    const slice = (n: number) => ({
+      title: `part-${n}`,
+      plan_markdown: `do ${n}`,
+      estimated_files: [`src/part-${n}.txt`],
+    });
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      // Sub-slices write their plan; the unplanned task writes its file block.
+      (input) => ({
+        files: input.plan ? { [`src/${input.title}.txt`]: `${input.plan}\n` } : { 'src/after.txt': 'a\n' },
+      }),
+      {},
+      undefined,
+      undefined,
+      () => ({
+        plan_markdown: 'big plan',
+        estimated_files: ['src/a.txt', 'src/b.txt', 'src/c.txt'],
+        ux_relevant: true,
+        split_recommendations: [slice(1), slice(2)],
+      }),
+    );
+    const parent = await addItem(pool, env.project, 'Big feature', '', [], 'prd');
+    const later = (
+      await createManualItem(pool, env.project, {
+        title: 'After',
+        body: '',
+        scopeHints: [],
+        dependsOn: parent.id,
+      })
+    ).pkg;
+    await drain(deps);
+
+    expect(await stateOf(pool, parent.id)).toBe('CANCELLED');
+    expect((await reasons(pool, parent.id)).at(-1)).toBe('SPLIT');
+    const { rows: kids } = await pool.query(
+      `SELECT id, title, depends_on_package_id, execution_plan_markdown, loop_type, ux_relevant
+         FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
+      [parent.id],
+    );
+    expect(kids.map((k) => [k.title, k.execution_plan_markdown, k.loop_type, k.ux_relevant])).toEqual([
+      ['part-1', 'do 1', 'PRD_FEATURE', true],
+      ['part-2', 'do 2', 'PRD_FEATURE', true],
+    ]);
+    const [one, two] = kids;
+    expect(one.depends_on_package_id).toBeNull();
+    expect(two.depends_on_package_id).toBe(one.id);
+    // Packages that waited for the parent now wait for the last sub-slice.
+    expect((await getPackage(pool, later.id))?.depends_on_package_id).toBe(two.id);
+    expect(await stateOf(pool, one.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    expect(await stateOf(pool, two.id)).toBe('READY');
+
+    await approvePackage(pool, one.id.slice(0, 8), 'cli:test');
+    await runUntil(deps, async () => (await stateOf(pool, two.id)) === 'AWAITING_HUMAN_APPROVAL', [
+      one.id,
+      two.id,
+    ]);
+    await approvePackage(pool, two.id.slice(0, 8), 'cli:test');
+    await runUntil(deps, async () => (await stateOf(pool, later.id)) === 'COMPLETED', [two.id, later.id]);
+
+    expect(deps.runner.plannerCalls).toHaveLength(1);
+    expect(await env.remote.show('main', 'src/part-1.txt')).toBe('do 1');
+    expect(await env.remote.show('main', 'src/part-2.txt')).toBe('do 2');
+    expect(await env.remote.show('main', 'src/after.txt')).toBe('a');
+    expect(deps.runner.reviewerCalls.map((c) => c.kind)).toContain('UX_A11Y');
   });
 });

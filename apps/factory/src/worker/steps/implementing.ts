@@ -15,7 +15,11 @@ export const implementing: Step = async (ctx, pkg) => {
   const { wt } = await openWorkspace(ctx, pkg);
   const last = await lastReloop(pool, pkg.id);
   const parsed = ReloopContextSchema.safeParse(last?.context_payload_json);
-  const reloop = parsed.success && parsed.data.reason_code !== 'CLAIMED_FROM_READY' ? parsed.data : null;
+  // A first entry (from READY or PLANNING) is not a re-loop.
+  const reloop =
+    parsed.success && !['CLAIMED_FROM_READY', 'PLANNED'].includes(parsed.data.reason_code)
+      ? parsed.data
+      : null;
 
   // After a rebase conflict the change is re-applied on the new target; conflicts stay as markers.
   const conflict = reloop?.branch_head ? reloop : null;
@@ -36,7 +40,16 @@ export const implementing: Step = async (ctx, pkg) => {
   }));
   const diff = conflict ? '' : await branchDiff(wt, pkg.target_branch);
   const res = await ctx.runner.runCoder(
-    { packageId: pkg.id, title: pkg.title, workItems, diff, reloop, attempt },
+    {
+      packageId: pkg.id,
+      title: pkg.title,
+      workItems,
+      diff,
+      reloop,
+      attempt,
+      plan: pkg.execution_plan_markdown,
+      remediation: pkg.loop_type === 'PR_REMEDIATION',
+    },
     { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
   );
   checkAborted(signal);

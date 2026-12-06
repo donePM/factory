@@ -21,7 +21,11 @@ export const reviewing: Step = async (ctx, pkg) => {
   const { cfg, pool, project, signal } = ctx;
   const { wt } = await openWorkspace(ctx, pkg);
   const files = await changedFiles(wt, pkg.target_branch);
-  const labels = (await packageWorkItems(pool, pkg.id)).flatMap((w) => w.labels_json);
+  // The planner's ux_relevant counts like a ux label on the ticket.
+  const labels = [
+    ...(await packageWorkItems(pool, pkg.id)).flatMap((w) => w.labels_json),
+    ...(pkg.ux_relevant ? ['ux'] : []),
+  ];
   const ux = uxReviewRequired(project.policy.gates, labels, files);
   const kinds: ReviewerKind[] = ux ? ['CODE_ARCH', 'UX_A11Y'] : ['CODE_ARCH'];
   const input: ReviewerInput = {

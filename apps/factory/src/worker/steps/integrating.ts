@@ -2,18 +2,20 @@ import { bump, decideMerge, exhaustedBudget } from '@factory/core';
 import { acquireBranchLock, releaseBranchLock } from '../../db/locks.ts';
 import { enqueue, openFactoryPrs } from '../../db/outbox.ts';
 import { counters, defer, getPackage, listTransitions, transition } from '../../db/packages.ts';
+import { packageWorkItems } from '../../db/work-items.ts';
 import { parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
+import { git } from '../../git/exec.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
 import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
+import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
 /** PR limit: wait a few poll intervals (60 s by default) before trying to open the PR again. */
-const PR_LIMIT_WAIT_FACTOR = 4;
 
 /**
  * INTEGRATING: rebase onto the fresh target, re-check if the base moved, push the package branch,
@@ -68,6 +70,7 @@ export const integrating: Step = async (ctx, pkg) => {
       );
     }
   }
+  if (pkg.loop_type === 'PR_REMEDIATION') return remediate(ctx, pkg, { bare, wt, branch, before, head });
   await pushBranch(wt, branch, { signal });
 
   const stat = await diffStat(wt, target);
@@ -186,6 +189,23 @@ export const integrating: Step = async (ctx, pkg) => {
       payload: { repo, pr_number: prNumber, sha: head },
     });
   }
+  if (repo && head && pkg.loop_type === 'DEPENDABOT_BATCH') {
+    for (const item of await packageWorkItems(pool, pkg.id)) {
+      if (item.item_kind !== 'dependabot_pr' || !item.external_id) continue;
+      await enqueue(pool, {
+        projectId: project.id,
+        packageId: pkg.id,
+        target: 'github',
+        action: 'CLOSE_PR',
+        key: `close_pr:${pkg.id}:${item.external_id}`,
+        payload: {
+          repo,
+          pr_number: Number(item.external_id),
+          comment: `Merged by the donePM factory in a batch as ${head.slice(0, 12)} on ${target}.`,
+        },
+      });
+    }
+  }
   await transition(pool, {
     pkg,
     to: 'COMPLETED',
@@ -200,3 +220,62 @@ export const integrating: Step = async (ctx, pkg) => {
   );
   return null;
 };
+
+/**
+ * PR_REMEDIATION: push the fix onto the author's branch, never merge. The fetch above refreshed
+ * origin/<branch>; if it is no longer below our start, the author pushed meanwhile and we stop
+ * rather than rewrite their commits. The lease then guards the rest of the window.
+ */
+async function remediate(
+  ctx: Parameters<Step>[0],
+  pkg: Parameters<Step>[1],
+  w: { bare: string; wt: string; branch: string; before: string | null; head: string | null },
+): Promise<null> {
+  const { cfg, pool, project, signal } = ctx;
+  const remote = `refs/remotes/origin/${w.branch}`;
+  const below = w.before
+    ? (await git(w.wt, ['merge-base', '--is-ancestor', remote, w.before], { allowFail: true })).exitCode === 0
+    : false;
+  if (!below) {
+    await transition(pool, {
+      pkg,
+      to: 'ESCALATED',
+      workerId: cfg.workerId,
+      reasonCode: 'PR_HEAD_MOVED',
+      summary: `${w.branch} got new commits while the factory worked on it`,
+      patch: {
+        escalation_context_json: { branch: w.branch, remote: await revParse(w.wt, remote), ours: w.head },
+      },
+    });
+    return null;
+  }
+  await pushBranch(w.wt, w.branch, { signal });
+  const repo = ctx.github ? (ctx.github.repoOf ?? parseGithubRepo)(project.repo_url) : null;
+  if (repo && pkg.pr_number && w.head) {
+    await enqueue(pool, {
+      projectId: project.id,
+      packageId: pkg.id,
+      target: 'github',
+      action: 'UPDATE_PR',
+      key: `update_pr:${pkg.id}:${w.head}`,
+      payload: {
+        repo,
+        pr_number: pkg.pr_number,
+        comment: `Fixed by the donePM factory as ${w.head.slice(0, 12)}.`,
+      },
+    });
+  }
+  await transition(pool, {
+    pkg,
+    to: 'COMPLETED',
+    workerId: cfg.workerId,
+    reasonCode: 'PR_UPDATED',
+    summary: `pushed ${w.head?.slice(0, 12)} to ${w.branch}`,
+    context: { commit: w.head, branch: w.branch },
+    patch: { completed_at: new Date() },
+  });
+  await withWorktreeLock(ctx, () => removeWorktree(w.bare, w.wt)).catch((err: unknown) =>
+    ctx.log.warn({ err, pkg: pkg.id }, 'worktree cleanup'),
+  );
+  return null;
+}

@@ -78,15 +78,17 @@ project
 const item = program.command('item').description('manage work items');
 item
   .command('add')
-  .description('create a manual work item and its SMALL_TASK package')
+  .description('create a manual work item and its package (SMALL_TASK, or PRD_FEATURE with --kind prd)')
   .requiredOption('--project <slug>')
   .requiredOption('--title <title>')
   .option('--body <markdown>')
   .option('--body-file <file>')
   .option('--scope <glob...>', 'scope hints (globs)', [])
   .option('--depends-on <package>', 'package id or prefix that must complete first')
+  .option('--kind <kind>', 'task or prd (planned, split above max_files)', 'task')
   .action(
     (o: {
+      kind: string;
       project: string;
       title: string;
       body?: string;
@@ -95,6 +97,7 @@ item
       dependsOn?: string;
     }) =>
       withPool(async (pool) => {
+        if (o.kind !== 'task' && o.kind !== 'prd') throw new HumanActionError('--kind must be task or prd');
         const proj = await findProject(pool, o.project);
         if (!proj) throw new HumanActionError(`project ${o.project} not found`);
         const body = o.bodyFile ? await readFile(o.bodyFile, 'utf8') : (o.body ?? '');
@@ -108,6 +111,7 @@ item
           title: o.title,
           body,
           scopeHints: o.scope,
+          kind: o.kind,
           ...(dependsOn ? { dependsOn } : {}),
         });
         console.log(line(pkg));

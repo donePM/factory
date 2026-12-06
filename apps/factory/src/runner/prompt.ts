@@ -1,4 +1,4 @@
-import type { CoderInput, ReviewerInput, SecurityInput } from './types.ts';
+import type { CoderInput, PlannerInput, ReviewerInput, SecurityInput } from './types.ts';
 
 const MAX_DIFF = 30_000;
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n… (truncated)` : s);
@@ -12,6 +12,13 @@ export function coderPrompt(input: CoderInput): string {
     '## Work items',
     ...input.workItems.map((w) => `### ${w.title}\n\n${w.body}`),
   ];
+  if (input.plan) parts.push('## Plan', input.plan);
+  if (input.remediation) {
+    parts.push(
+      '## Existing pull request',
+      "This branch is an open pull request by someone else. Make its failing checks pass with the smallest change; keep the author's changes and intent.",
+    );
+  }
   if (input.diff.trim()) {
     parts.push('## Changes already made on this branch', '```diff', clip(input.diff, MAX_DIFF), '```');
   }
@@ -35,6 +42,21 @@ export function coderPrompt(input: CoderInput): string {
     'Finish with a JSON object: {"summary": string, "changed_files": string[], "notes": string}.',
   );
   return parts.join('\n\n');
+}
+
+/** Planner prompt per doc 03 §3 (PLANNING): read the repo, plan the PRD, split it when it is too big. */
+export function plannerPrompt(input: PlannerInput): string {
+  return [
+    `You are the planning agent of a software factory. Feature: "${input.title}".`,
+    'Read the repository in the current working directory; do not change any file.',
+    '## Work items',
+    ...input.workItems.map((w) => `### ${w.title}\n\n${w.body}`),
+    '## Task',
+    'Write an execution plan for a coding agent and list every file you expect to change. Set ux_relevant when the change touches the user interface.',
+    `If the plan touches more than ${input.maxFiles} files, add 2 to 6 split_recommendations: sub-slices with their own plan and files, each mergeable on its own, in merge order. Otherwise leave split_recommendations empty.`,
+    '## Answer',
+    'Finish with a JSON object: {"plan_markdown": string, "estimated_files": string[], "ux_relevant": boolean, "split_recommendations": [{"title": string, "plan_markdown": string, "estimated_files": string[]}]}.',
+  ].join('\n\n');
 }
 
 /** Security gate prompt per doc 03 §3: the diff and dependency changes; strictness is applied by the factory. */

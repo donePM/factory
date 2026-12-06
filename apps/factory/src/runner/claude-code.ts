@@ -1,5 +1,6 @@
 import {
   CoderOutputSchema,
+  PlannerOutputSchema,
   type ReviewerKind,
   ReviewerOutputSchema,
   SecurityOutputSchema,
@@ -7,10 +8,12 @@ import {
 import { z } from 'zod';
 import { runGroup } from '../proc.ts';
 import { sandboxEnv } from './env.ts';
-import { codeArchPrompt, coderPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
+import { codeArchPrompt, coderPrompt, plannerPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
 import type {
   AgentRunner,
   CoderInput,
+  PlannerInput,
+  PlannerRunResult,
   ReviewerInput,
   ReviewerRunResult,
   RunOptions,
@@ -36,6 +39,13 @@ const READ_ONLY = [
   '--permission-mode',
   'dontAsk',
 ];
+const PLANNER = {
+  schema: PlannerOutputSchema,
+  retry: retryPrompt(
+    '{"plan_markdown": string, "estimated_files": string[], "ux_relevant": boolean, "split_recommendations": [...]}',
+  ),
+  tools: READ_ONLY,
+};
 const SECURITY = {
   schema: SecurityOutputSchema,
   retry: retryPrompt('{"decision": "PASS"|"FAIL", "findings": [...]}'),
@@ -103,6 +113,10 @@ export class ClaudeCodeRunner implements AgentRunner {
 
   runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
     return this.#run(coderPrompt(input), CODER, opts);
+  }
+
+  runPlanner(input: PlannerInput, opts: RunOptions): Promise<PlannerRunResult> {
+    return this.#run(plannerPrompt(input), PLANNER, opts);
   }
 
   runSecurity(input: SecurityInput, opts: RunOptions): Promise<SecurityRunResult> {

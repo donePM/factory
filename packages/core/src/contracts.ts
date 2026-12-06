@@ -13,7 +13,17 @@ export const PlannerOutputSchema = z.object({
   plan_markdown: z.string().min(1),
   estimated_files: z.array(z.string()),
   ux_relevant: z.boolean(),
-  split_recommendations: z.array(z.unknown()),
+  /** Sub-slices, each mergeable on its own in this order (doc 03 §3, PLANNING). */
+  split_recommendations: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        plan_markdown: z.string().min(1),
+        estimated_files: z.array(z.string()),
+      }),
+    )
+    .max(6)
+    .default([]),
 });
 export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;
 
@@ -50,6 +60,9 @@ export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export const REASON_CODES = [
   'CREATED',
   'CLAIMED_FROM_READY',
+  'PLANNED',
+  'SPLIT',
+  'OWNERSHIP_CHANGED',
   'WORKTREE_READY',
   'AGENT_DONE',
   'AGENT_FAILED',
@@ -66,6 +79,8 @@ export const REASON_CODES = [
   'TARGET_MOVED',
   'PR_LIMIT_REACHED',
   'MERGED',
+  'PR_UPDATED',
+  'PR_HEAD_MOVED',
   'NEEDS_APPROVAL',
   'HUMAN_APPROVED',
   'HUMAN_RETRY',
@@ -109,3 +124,19 @@ export const MergePrPayloadSchema = z.object({
   sha: z.string().min(7),
 });
 export type MergePrPayload = z.infer<typeof MergePrPayloadSchema>;
+
+/** egress_outbox.payload_json of CLOSE_PR: a bundled Dependabot PR whose update the factory merged. */
+export const ClosePrPayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  pr_number: z.number().int().positive(),
+  comment: z.string().min(1),
+});
+export type ClosePrPayload = z.infer<typeof ClosePrPayloadSchema>;
+
+/** egress_outbox.payload_json of UPDATE_PR: the factory pushed a fix onto an existing PR (PR_REMEDIATION). */
+export const UpdatePrPayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  pr_number: z.number().int().positive(),
+  comment: z.string().min(1),
+});
+export type UpdatePrPayload = z.infer<typeof UpdatePrPayloadSchema>;

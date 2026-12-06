@@ -112,6 +112,10 @@ export function githubClient(deps: GithubDeps) {
     async comment(repo: string, n: number, body: string): Promise<void> {
       await call('POST', `/repos/${repo}/issues/${n}/comments`, { body });
     },
+    /** Closing a closed PR is a no-op on GitHub, so a retried event is harmless. */
+    async closePr(repo: string, n: number): Promise<void> {
+      await call('PATCH', `/repos/${repo}/pulls/${n}`, { state: 'closed' });
+    },
   };
 }
 export type GithubClient = ReturnType<typeof githubClient>;
