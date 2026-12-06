@@ -85,6 +85,27 @@ Die Policy (`--policy policy.json`) ist optional; Standardwerte stehen in Dokume
 merged die Factory `SMALL_TASK`-Pakete automatisch, außer sie ändern `database/migrations/**`,
 `app/Domain/Auth/**` oder `app/Domain/Billing/**`.
 
+### Makefile
+
+Kurzformen für den Alltag; `make` ohne Ziel listet alle Ziele.
+
+| Ziel                           | Was es tut                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `make up`                      | Postgres und Worker starten                                                   |
+| `make ui`                      | Web-UI bauen und starten                                                      |
+| `make fake`                    | Worker mit Fake-Runner (10 s Ingest) starten                                  |
+| `make down`                    | Alles stoppen, auch die UI; die Daten bleiben                                 |
+| `make ps` / `make logs`        | Container zeigen / Worker-Logs folgen (`S=postgres` für einen anderen Dienst) |
+| `make restart` / `make build`  | Worker neu starten / Images neu bauen                                         |
+| `make migrate`                 | Migrationen ausführen                                                         |
+| `make cli ARGS="package list"` | Beliebigen CLI-Befehl im Container ausführen                                  |
+| `make psql` / `make db-backup` | psql öffnen / `pg_dump` nach `backup-<zeit>.sql`                              |
+| `make check`                   | Lint, Typecheck und Tests auf dem Host                                        |
+
+Ein schlichtes `docker compose down` übergeht die UI (Profil `ui`); `make down` nimmt sie mit.
+`docker compose down -v` löscht zusätzlich das Volume mit der Datenbank, das Makefile bietet das
+bewusst nicht an.
+
 ### Web-UI
 
 ```bash
