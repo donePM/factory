@@ -15,6 +15,7 @@ import { dispatchOnce } from '../egress/dispatch.ts';
 import { bundleOnce } from '../ingest/bundle.ts';
 import { ingestOnce } from '../ingest/poll.ts';
 import { checkAborted, type Step, type StepContext, type WorkerDeps } from './context.ts';
+import { housekeepOnce } from './housekeeping.ts';
 import { holdLease } from './lease.ts';
 import { awaitingIntegration } from './steps/awaiting-integration.ts';
 import { implementing } from './steps/implementing.ts';
@@ -161,7 +162,10 @@ export async function runWorker(deps: WorkerDeps, stop: AbortSignal): Promise<vo
   deps.log.info('worker stopped');
 }
 
-/** Egress and ingest run in the worker; advisory locks keep each to one worker at a time. */
+/**
+ * Egress and ingest run in the worker; advisory locks keep each to one worker at a time.
+ * Housekeeping runs at the ingest interval.
+ */
 export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<void> {
   await tryAdvisoryLock(deps.pool, 'factory:egress', () => dispatchOnce(deps)).catch((err: unknown) =>
     deps.log.error({ err }, 'egress dispatch error'),
@@ -171,4 +175,6 @@ export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<
     await ingestOnce(deps);
     await bundleOnce(deps);
   }).catch((err: unknown) => deps.log.error({ err }, 'ingest error'));
+  // Every worker, not one: worktrees live on each worker's own disk.
+  await housekeepOnce(deps).catch((err: unknown) => deps.log.error({ err }, 'housekeeping error'));
 }

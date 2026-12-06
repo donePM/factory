@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import type { ReviewerOutput, SecurityOutput } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   approvePackage,
+  cancelPackage,
   rescopePackage,
   resetPackage,
   resumeAfterFix,
@@ -16,6 +18,7 @@ import { listReviews } from '../../src/db/reviews.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { git } from '../../src/git/exec.ts';
+import { barePath, worktreePath } from '../../src/worker/paths.ts';
 import { backgroundTick, runOnce } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
 import {
@@ -805,5 +808,35 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(p?.escalation_context_json).toMatchObject({ budget: 'tokens', tokens_used: 1200 });
     const rows = await listTransitions(pool, item.id);
     expect(rows.filter((r) => r.tokens_used !== null).map((r) => r.tokens_used)).toEqual([600, 600]);
+  });
+
+  it('29: housekeeping removes worktrees of finished packages and expired branch locks', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(pool, env.dataDir);
+    const slug = env.project.slug;
+    const keep = await addItem(pool, env.project, 'Keep', fileBlock('database/migrations/001.sql', 'a;\n'));
+    const drop = await addItem(pool, env.project, 'Drop', fileBlock('database/migrations/002.sql', 'b;\n'));
+    await drain(deps);
+    expect(await stateOf(pool, keep.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    expect(await stateOf(pool, drop.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    await cancelPackage(pool, drop.id.slice(0, 8), 'cli:test');
+    const stray = worktreePath(env.dataDir, slug, 'deadbeef');
+    await mkdir(stray, { recursive: true });
+    await pool.query(
+      `INSERT INTO branch_locks (project_id, target_branch, owner_package_id, expires_at)
+       VALUES ($1, 'stale', $2, now() - interval '1 second')`,
+      [env.project.id, keep.id],
+    );
+
+    await backgroundTick(deps, true);
+
+    expect(existsSync(worktreePath(env.dataDir, slug, keep.id))).toBe(true);
+    expect(existsSync(worktreePath(env.dataDir, slug, drop.id))).toBe(false);
+    expect(existsSync(stray)).toBe(false);
+    const list = (await git(barePath(env.dataDir, slug), ['worktree', 'list', '--porcelain'])).stdout;
+    expect(list).toContain(`pkg-${keep.id.slice(0, 8)}`);
+    expect(list).not.toContain(`pkg-${drop.id.slice(0, 8)}`);
+    const { rowCount } = await pool.query(`SELECT 1 FROM branch_locks WHERE target_branch = 'stale'`);
+    expect(rowCount).toBe(0);
   });
 });
