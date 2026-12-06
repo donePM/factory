@@ -6,7 +6,7 @@ import { bundleOnce } from '../../src/ingest/bundle.ts';
 import { ingestOnce } from '../../src/ingest/poll.ts';
 import { backgroundTick } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
-import { drain, fileBlock, setupProject, stateOf, workerDeps } from './harness.ts';
+import { drain, fileBlock, reasons, setupProject, stateOf, workerDeps } from './harness.ts';
 
 const HOUR = 3_600_000;
 
@@ -273,5 +273,47 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     const [pkg] = await packagesOf(env.project.id);
     expect((await getPackage(pool, pkg?.id as string))?.state).toBe('COMPLETED');
     expect(await env.remote.show('main', 'src/j.txt')).toBe('jira');
+  });
+
+  it('22: rechecks ownership before implementing; reassigned or closed tickets cancel their package', async () => {
+    env = await setupProject(pool, { policy: { bundling: { debounce_seconds: 0 } } });
+    await addSource(pool, {
+      projectId: env.project.id,
+      type: 'github_issues',
+      config: {},
+      ownership: { allowed_assignees: ['bot'] },
+    });
+    const issue = (n: number, assignee: string, state = 'open') => ({
+      number: n,
+      html_url: `https://github.com/o/r/issues/${n}`,
+      title: `Issue ${n}`,
+      body: fileBlock(`src/i${n}.txt`, `${n}\n`),
+      state,
+      labels: [],
+      assignees: [{ login: assignee }],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: `2026-12-01T10:0${n}:00Z`,
+    });
+    let page = [issue(1, 'bot'), issue(2, 'bot'), issue(3, 'bot')];
+    const stub: typeof fetch = async () => Response.json(page);
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    await ingestOnce(deps);
+    expect(await bundleOnce(deps, new Date(Date.now() + 1000))).toBe(3);
+    const [p1, p2, p3] = await packagesOf(env.project.id);
+
+    // After packaging, issue 1 goes to someone else and issue 2 is closed.
+    page = [issue(1, 'alice'), issue(2, 'bot', 'closed')];
+    await ingestOnce(deps);
+    await drain(deps);
+
+    for (const p of [p1, p2]) {
+      expect(await stateOf(pool, p?.id as string)).toBe('CANCELLED');
+      expect((await reasons(pool, p?.id as string)).at(-1)).toBe('OWNERSHIP_CHANGED');
+    }
+    expect(await stateOf(pool, p3?.id as string)).toBe('COMPLETED');
+    expect(deps.runner.calls).toHaveLength(1);
   });
 });

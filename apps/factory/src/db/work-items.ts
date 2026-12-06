@@ -115,6 +115,10 @@ export type WorkItemRow = {
   body_markdown: string | null;
   external_url: string | null;
   labels_json: string[];
+  external_assignees_json: string[];
+  external_closed: boolean;
+  /** Ownership rules of the item's source; null for manual items. */
+  ownership_rules_json: unknown;
 };
 
 export async function packageWorkItems(
@@ -122,8 +126,10 @@ export async function packageWorkItems(
   packageId: string,
 ): Promise<WorkItemRow[]> {
   const { rows } = await db.query<WorkItemRow>(
-    `SELECT w.id, w.title, w.body_markdown, w.external_url, w.labels_json
+    `SELECT w.id, w.title, w.body_markdown, w.external_url, w.labels_json, w.external_assignees_json,
+            w.external_closed, s.ownership_rules_json
        FROM package_work_items pw JOIN work_items w ON w.id = pw.work_item_id
+       LEFT JOIN project_ingest_sources s ON s.id = w.ingest_source_id
       WHERE pw.package_id = $1 ORDER BY pw.relation_role, w.created_at`,
     [packageId],
   );
