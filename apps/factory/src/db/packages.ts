@@ -268,6 +268,8 @@ export async function humanTransition(
     patch?: PackagePatch;
     /** Human reset: checks canReset instead of the normal edges. */
     reset?: boolean;
+    /** Runs in the same transaction after the update, e.g. the sub-slices of a split. */
+    also?: (client: pg.PoolClient, pkg: PackageRow) => Promise<void>;
   },
 ): Promise<PackageRow> {
   return withTx(pool, async (client) => {
@@ -300,6 +302,7 @@ export async function humanTransition(
       input.summary,
       input.context,
     );
+    await input.also?.(client, rows[0] as PackageRow);
     return rows[0] as PackageRow;
   });
 }

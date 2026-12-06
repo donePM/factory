@@ -46,6 +46,11 @@ describe('state machine', () => {
     }
   });
 
+  it('lets a human resume an escalation after a manual fix', () => {
+    expect(canTransition('ESCALATED', 'VERIFYING_LOCAL')).toBe(true);
+    expect(canTransition('ESCALATED', 'SECURITY_REVIEW')).toBe(false);
+  });
+
   it('never leaves a terminal state', () => {
     for (const to of PACKAGE_STATES) {
       expect(canTransition('COMPLETED', to)).toBe(false);

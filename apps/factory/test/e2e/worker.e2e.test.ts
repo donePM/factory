@@ -2,7 +2,14 @@ import { existsSync } from 'node:fs';
 import type { ReviewerOutput, SecurityOutput } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { approvePackage, resetPackage, retryPackage } from '../../src/cli/actions.ts';
+import {
+  approvePackage,
+  rescopePackage,
+  resetPackage,
+  resumeAfterFix,
+  retryPackage,
+  splitPackage,
+} from '../../src/cli/actions.ts';
 import { listOutbox } from '../../src/db/outbox.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
 import { listReviews } from '../../src/db/reviews.ts';
@@ -665,5 +672,74 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await env.remote.show('main', 'src/part-2.txt')).toBe('do 2');
     expect(await env.remote.show('main', 'src/after.txt')).toBe('a');
     expect(deps.runner.reviewerCalls.map((c) => c.kind)).toContain('UX_A11Y');
+  });
+
+  it('25: takes over a manual fix pushed to the branch, escalates while none is pushed', async () => {
+    env = await setupProject(pool, { commands: { test: 'grep -q fixed src/app.txt' } });
+    const deps = workerDeps(pool, env.dataDir, () => ({ fail: 'model refused' }));
+    const pkg = await addItem(pool, env.project, 'Hard one');
+    await drain(deps);
+    const branch = (await getPackage(pool, pkg.id))?.branch_name as string;
+    expect(await stateOf(pool, pkg.id)).toBe('ESCALATED');
+
+    await resumeAfterFix(pool, pkg.id, 'ui:test');
+    await drain(deps);
+    let p = await getPackage(pool, pkg.id);
+    expect(p?.state).toBe('ESCALATED');
+    expect(p?.escalation_context_json).toMatchObject({ last: { reason_code: 'FIX_NOT_FOUND' } });
+
+    await env.remote.pushCommit({ 'src/app.txt': 'fixed\n' }, 'human fix', branch);
+    await resumeAfterFix(pool, pkg.id, 'ui:test');
+    await drain(deps);
+    p = await getPackage(pool, pkg.id);
+    expect(p?.state).toBe('COMPLETED');
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
+    expect(deps.runner.calls).toHaveLength(3);
+    expect((await reasons(pool, pkg.id)).slice(-6)).toEqual([
+      'HUMAN_FIX',
+      'VERIFY_PASSED',
+      'SECURITY_PASSED',
+      'REVIEW_PASSED',
+      'LOCK_ACQUIRED',
+      'MERGED',
+    ]);
+  });
+
+  it('26: rescopes an escalation with a new plan, or splits it into chained slices', async () => {
+    env = await setupProject(pool);
+    let works = false;
+    const deps = workerDeps(pool, env.dataDir, () =>
+      works ? { files: { 'src/app.txt': 'small\n' } } : { fail: 'too big' },
+    );
+    const a = await addItem(pool, env.project, 'Too big');
+    const b = await addItem(pool, env.project, 'Also too big');
+    await drain(deps);
+    expect(await stateOf(pool, a.id)).toBe('ESCALATED');
+    expect(await stateOf(pool, b.id)).toBe('ESCALATED');
+
+    await expect(rescopePackage(pool, a.id, 'ui:test', '  ')).rejects.toThrow(/empty/);
+    expect((await rescopePackage(pool, a.id, 'ui:test', 'Only change src/app.txt')).state).toBe('READY');
+    works = true;
+    await drain(deps);
+    expect(await stateOf(pool, a.id)).toBe('COMPLETED');
+    expect(deps.runner.calls.at(-1)).toMatchObject({ plan: 'Only change src/app.txt', attempt: 1 });
+
+    await expect(splitPackage(pool, b.id, 'ui:test', 'just one')).rejects.toThrow(/two slices/);
+    await splitPackage(pool, b.id, 'ui:test', 'Part A\nfiles: src/a.txt\ndo a\n---\nPart B\ndo b');
+    expect(await stateOf(pool, b.id)).toBe('CANCELLED');
+    const { rows: kids } = await pool.query(
+      `SELECT id, title, execution_plan_markdown, scope_hints_json, depends_on_package_id, state
+         FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
+      [b.id],
+    );
+    expect(kids.map((k) => [k.title, k.execution_plan_markdown, k.scope_hints_json, k.state])).toEqual([
+      ['Part A', 'do a', ['src/a.txt'], 'READY'],
+      ['Part B', 'do b', [], 'READY'],
+    ]);
+    expect(kids[1].depends_on_package_id).toBe(kids[0].id);
+    expect((await listTransitions(pool, b.id)).at(-1)).toMatchObject({
+      reason_code: 'SPLIT',
+      actor: 'ui:test',
+    });
   });
 });

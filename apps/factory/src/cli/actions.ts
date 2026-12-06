@@ -8,6 +8,7 @@ import {
 } from '@factory/core';
 import type pg from 'pg';
 import { findPackage, HumanActionError, humanTransition, type PackageRow } from '../db/packages.ts';
+import { insertSubSlices } from '../db/work-items.ts';
 
 async function resolve(pool: pg.Pool, idOrPrefix: string): Promise<PackageRow> {
   const pkg = await findPackage(pool, idOrPrefix);
@@ -104,5 +105,103 @@ export async function cancelPackage(pool: pg.Pool, idOrPrefix: string, actor: st
     actor,
     reasonCode: 'HUMAN_CANCELLED',
     summary: `cancelled by ${actor}`,
+  });
+}
+
+/** "Scope verkleinern": ESCALATED → READY with a new plan; READY restarts from the target branch. */
+export async function rescopePackage(
+  pool: pg.Pool,
+  idOrPrefix: string,
+  actor: string,
+  plan: string,
+): Promise<PackageRow> {
+  if (!plan.trim()) throw new HumanActionError('the new plan is empty');
+  const pkg = await resolve(pool, idOrPrefix);
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED'],
+    to: 'READY',
+    actor,
+    reasonCode: 'HUMAN_RESCOPED',
+    summary: `rescoped by ${actor}`,
+    context: { reason_code: 'HUMAN_RESCOPED', plan },
+    patch: {
+      execution_plan_markdown: plan.trim(),
+      attempt_counters_json: AttemptCountersSchema.parse({}),
+      escalation_context_json: null,
+    },
+  });
+}
+
+export type SliceDraft = { title: string; plan_markdown: string; estimated_files: string[] };
+
+/**
+ * Slices typed by a human: blocks separated by a line `---`, the first line of a block is its title,
+ * the rest its plan. An optional line `files: a, b` sets the estimated files (and so the scope).
+ */
+export function parseSlices(text: string): SliceDraft[] {
+  const slices = text
+    .split(/^\s*---\s*$/m)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) => {
+      const [first = '', ...rest] = block.split('\n');
+      const files = rest.find((l) => /^files:/i.test(l.trim()));
+      return {
+        title: first.replace(/^#+\s*/, '').trim(),
+        plan_markdown: rest
+          .filter((l) => l !== files)
+          .join('\n')
+          .trim(),
+        estimated_files: (files?.trim().slice(6) ?? '')
+          .split(',')
+          .map((f) => f.trim())
+          .filter(Boolean),
+      };
+    });
+  if (slices.length < 2) throw new HumanActionError('a split needs at least two slices separated by ---');
+  return slices;
+}
+
+/** "Split": ESCALATED → CANCELLED (SPLIT) plus one package per slice, in one transaction. */
+export async function splitPackage(
+  pool: pg.Pool,
+  idOrPrefix: string,
+  actor: string,
+  text: string,
+): Promise<PackageRow> {
+  const slices = parseSlices(text);
+  const pkg = await resolve(pool, idOrPrefix);
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED'],
+    to: 'CANCELLED',
+    actor,
+    reasonCode: 'SPLIT',
+    summary: `split by ${actor} into ${slices.length} slices`,
+    context: { slices: slices.map((s) => s.title) },
+    // shortcut: the parent's worktree stays on disk until a cleanup; harmless, it is never claimed again.
+    also: async (client, parent) => {
+      await insertSubSlices(client, parent, slices, parent.ux_relevant, actor);
+    },
+  });
+}
+
+/**
+ * "Manuellen Fix übernehmen & fortsetzen": ESCALATED → VERIFYING_LOCAL. The verify step takes the
+ * branch as pushed to origin by the human (doc 09 §2) and runs the checks on it.
+ */
+export async function resumeAfterFix(pool: pg.Pool, idOrPrefix: string, actor: string): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  if (pkg.branch_name === null) throw new HumanActionError('package has no branch yet, reset it to READY');
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED'],
+    to: 'VERIFYING_LOCAL',
+    actor,
+    reasonCode: 'HUMAN_FIX',
+    summary: `manual fix on ${pkg.branch_name} by ${actor}`,
+    context: { reason_code: 'HUMAN_FIX' },
+    patch: { attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }), started_at: new Date() },
   });
 }
