@@ -15,9 +15,10 @@ Postgres ist die einzige Quelle der Wahrheit (Leases, State Machine, Audit-Log i
 - Entscheidungen in Slice 4: [`docs/architecture/07-slice-4-decisions.md`](docs/architecture/07-slice-4-decisions.md)
 - GitHub App und Login: [`docs/architecture/08-github-app-decisions.md`](docs/architecture/08-github-app-decisions.md)
 - Entscheidungen in Slice 5: [`docs/architecture/09-slice-5-decisions.md`](docs/architecture/09-slice-5-decisions.md)
+- Entscheidungen in Slice 6: [`docs/architecture/10-slice-6-decisions.md`](docs/architecture/10-slice-6-decisions.md)
 - Roadmap Slice 4–6: [`docs/architecture/04-roadmap-slices-4-to-6.md`](docs/architecture/04-roadmap-slices-4-to-6.md)
 
-## Stand: Slice 5
+## Stand: Slice 6
 
 CLI, Worker und lokale Web-UI für `SMALL_TASK`-, `PRD_FEATURE`-, `PR_REMEDIATION`- und
 `DEPENDABOT_BATCH`-Pakete: `READY → IMPLEMENTING →
@@ -25,6 +26,15 @@ VERIFYING_LOCAL → SECURITY_REVIEW → REVIEWING → AWAITING_INTEGRATION → I
 Re-Loops bei Verify-Fehlern, Security- und Review-Findings und Rebase-Konflikten, Budgets,
 PR-Size-Guardrails, Eskalation, Reset und menschlicher Freigabe. Tickets kommen per Hand, aus GitHub
 (Issues, PRs) oder aus Jira. Pakete ohne Auto-Merge bekommen einen GitHub-PR.
+
+Neu in Slice 6:
+
+- Pakete mit überlappendem Scope warten in `READY`; bei PRDs zählen auch die Dateien aus dem Plan.
+- Tokens und Kosten pro Paket und pro Übergang; `budgets.max_tokens_per_package` in der Policy
+  eskaliert ein Paket, sobald es das Limit erreicht.
+- `factory project add --target local|hybrid|cloud`; ein Worker zieht nur Projekte aus
+  `WORKER_EXECUTION_TARGETS` (Standard `local,hybrid`).
+- Housekeeping im Ingest-Intervall: entfernt Worktrees fertiger Pakete und abgelaufene Branch-Locks.
 
 Neu in Slice 5 (Web-UI):
 
@@ -105,7 +115,7 @@ Claude: der Fake-Runner schreibt Dateien aus Blöcken der Form ` ```file:pfad ` 
 | Befehl                               | Zweck                                                                                                     |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `factory migrate`                    | Migrationen anwenden (idempotent)                                                                         |
-| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy]`)                                   |
+| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy --target]`)                          |
 | `factory item add`                   | Ticket und Paket anlegen (`--project --title --body/--body-file [--scope --depends-on --kind task\|prd]`) |
 | `factory package list` / `show <id>` | Pakete und ihren Verlauf ansehen (ID-Präfix genügt)                                                       |
 | `factory approve <id>`               | Freigabe aus `AWAITING_HUMAN_APPROVAL`                                                                    |
