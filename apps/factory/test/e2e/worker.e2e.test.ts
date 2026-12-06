@@ -490,7 +490,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       payload_json: { repo: 'o/r', head: branch, base: 'main' },
     });
 
-    // A second PR would exceed the limit: the package waits without holding the branch lock.
+    // A second PR would exceed the limit: the package waits in READY (backpressure, decision 07).
     const second = await addItem(
       pool,
       env.project,
@@ -498,7 +498,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       fileBlock('database/migrations/002.sql', 'b;\n'),
     );
     await drain(deps);
-    expect(await stateOf(pool, second.id)).toBe('INTEGRATING');
+    expect(await stateOf(pool, second.id)).toBe('READY');
     expect(await reasons(pool, second.id)).toContain('PR_LIMIT_REACHED');
     expect(await outbox(second.id, 'OPEN_PR')).toBeUndefined();
     expect((await pool.query('SELECT 1 FROM branch_locks')).rowCount).toBe(0);
@@ -534,5 +534,37 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
     expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
     expect(calls.every((c) => c.auth === 'Bearer t')).toBe(true);
+  });
+
+  it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {
+    env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
+    const deps = workerDeps(pool, env.dataDir);
+    const first = await addItem(
+      pool,
+      env.project,
+      'Migration',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+    );
+    await drain(deps);
+    expect(await stateOf(pool, first.id)).toBe('AWAITING_HUMAN_APPROVAL');
+
+    const second = await addItem(pool, env.project, 'Small', fileBlock('src/small.txt', 's\n'));
+    for (let i = 0; i < 3; i++) {
+      await pool.query('UPDATE execution_packages SET available_at = now()');
+      await drain(deps);
+    }
+    expect(await stateOf(pool, second.id)).toBe('READY');
+    // One audit row for the whole wait, not one per retry.
+    expect(await reasons(pool, second.id)).toEqual(['CREATED', 'PR_LIMIT_REACHED']);
+    expect(deps.runner.calls).toHaveLength(1);
+
+    await approvePackage(pool, first.id.slice(0, 8), 'cli:test');
+    await runUntil(
+      deps,
+      async () =>
+        (await stateOf(pool, first.id)) === 'COMPLETED' && (await stateOf(pool, second.id)) === 'COMPLETED',
+      [first.id, second.id],
+    );
+    expect(await env.remote.show('main', 'src/small.txt')).toBe('s');
   });
 });

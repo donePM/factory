@@ -50,6 +50,9 @@ export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export const REASON_CODES = [
   'CREATED',
   'CLAIMED_FROM_READY',
+  'PLANNED',
+  'SPLIT',
+  'OWNERSHIP_CHANGED',
   'WORKTREE_READY',
   'AGENT_DONE',
   'AGENT_FAILED',
@@ -66,6 +69,7 @@ export const REASON_CODES = [
   'TARGET_MOVED',
   'PR_LIMIT_REACHED',
   'MERGED',
+  'PR_UPDATED',
   'NEEDS_APPROVAL',
   'HUMAN_APPROVED',
   'HUMAN_RETRY',

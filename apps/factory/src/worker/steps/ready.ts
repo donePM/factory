@@ -1,13 +1,36 @@
 import { scopesOverlap } from '@factory/core';
-import { activePackages, defer } from '../../db/packages.ts';
+import { openFactoryPrs } from '../../db/outbox.ts';
+import { activePackages, defer, listTransitions, transition } from '../../db/packages.ts';
 import { git } from '../../git/exec.ts';
 import type { Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
+/** Backpressure: READY waits this many wait intervals while max_open_factory_prs is reached. */
+export const PR_LIMIT_WAIT_FACTOR = 4;
+
 /** READY → IMPLEMENTING: mirror + worktree, then start unless a running package overlaps in scope. */
 export const ready: Step = async (ctx, pkg) => {
   const { cfg, project, pool } = ctx;
+  // Remediation fixes an existing PR, so it never adds to the open-PR count.
+  const limit = project.policy.pr_and_integration.max_open_factory_prs;
+  if (pkg.loop_type !== 'PR_REMEDIATION' && (await openFactoryPrs(pool, project.id, pkg.id)) >= limit) {
+    const deferSeconds = cfg.waitSeconds * PR_LIMIT_WAIT_FACTOR;
+    // One audit row per wait, not one per retry.
+    if ((await listTransitions(pool, pkg.id)).at(-1)?.reason_code === 'PR_LIMIT_REACHED') {
+      await defer(pool, pkg, cfg.workerId, deferSeconds);
+    } else {
+      await transition(pool, {
+        pkg,
+        to: 'READY',
+        workerId: cfg.workerId,
+        reasonCode: 'PR_LIMIT_REACHED',
+        summary: `${limit} factory PR(s) open or awaiting approval, not starting new work`,
+        deferSeconds,
+      });
+    }
+    return null;
+  }
   const { wt, branch } = await openWorkspace(ctx, pkg, { fetch: true });
   // READY always starts from the target: a no-op for new packages, drops old commits after a reset/retry.
   await git(wt, ['reset', '--hard', `refs/remotes/origin/${pkg.target_branch}`], { signal: ctx.signal });

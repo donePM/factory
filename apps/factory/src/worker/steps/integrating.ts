@@ -9,11 +9,11 @@ import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
+import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
 /** PR limit: wait a few poll intervals (60 s by default) before trying to open the PR again. */
-const PR_LIMIT_WAIT_FACTOR = 4;
 
 /**
  * INTEGRATING: rebase onto the fresh target, re-check if the base moved, push the package branch,

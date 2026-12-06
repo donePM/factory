@@ -24,9 +24,10 @@ export const TERMINAL_STATES: readonly PackageState[] = ['COMPLETED', 'FAILED', 
 /** States waiting for a human: no worker picks these up, a CLI/UI action moves them on. */
 export const HUMAN_STATES: readonly PackageState[] = ['AWAITING_HUMAN_APPROVAL', 'ESCALATED'];
 
-/** States a worker claims and runs one step for (Slice 3 subset of the full machine). */
+/** States a worker claims and runs one step for. */
 export const WORKER_STATES = [
   'READY',
+  'PLANNING',
   'IMPLEMENTING',
   'VERIFYING_LOCAL',
   'SECURITY_REVIEW',

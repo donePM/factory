@@ -19,6 +19,7 @@ import { holdLease } from './lease.ts';
 import { awaitingIntegration } from './steps/awaiting-integration.ts';
 import { implementing } from './steps/implementing.ts';
 import { integrating } from './steps/integrating.ts';
+import { planning } from './steps/planning.ts';
 import { ready } from './steps/ready.ts';
 import { reviewing } from './steps/reviewing.ts';
 import { security } from './steps/security.ts';
@@ -26,6 +27,7 @@ import { verifying } from './steps/verifying.ts';
 
 const STEPS: Record<WorkerState, Step> = {
   READY: ready,
+  PLANNING: planning,
   IMPLEMENTING: implementing,
   VERIFYING_LOCAL: verifying,
   SECURITY_REVIEW: security,

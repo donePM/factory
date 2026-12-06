@@ -83,15 +83,16 @@ export async function listOutbox(db: Db, status?: OutboxStatus): Promise<OutboxR
 }
 
 /**
- * Unfinished packages of the project that hold a factory PR (opened or queued), except
- * `exceptPackageId`: the base for pr_and_integration.max_open_factory_prs.
+ * Unfinished packages of the project, except `exceptPackageId`, that wait for approval or hold a
+ * factory PR (opened or queued): the base for pr_and_integration.max_open_factory_prs.
  */
 export async function openFactoryPrs(db: Db, projectId: string, exceptPackageId: string): Promise<number> {
   const { rows } = await db.query<{ n: number }>(
-    `SELECT count(DISTINCT o.package_id)::int AS n
-       FROM egress_outbox o JOIN execution_packages p ON p.id = o.package_id
-      WHERE o.project_id = $1 AND o.action_type = 'OPEN_PR' AND o.status <> 'FAILED'
-        AND o.package_id <> $2 AND p.state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')`,
+    `SELECT count(*)::int AS n FROM execution_packages p
+      WHERE p.project_id = $1 AND p.id <> $2 AND p.state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
+        AND (p.state = 'AWAITING_HUMAN_APPROVAL' OR EXISTS (
+          SELECT 1 FROM egress_outbox o
+           WHERE o.package_id = p.id AND o.action_type = 'OPEN_PR' AND o.status <> 'FAILED'))`,
     [projectId, exceptPackageId],
   );
   return rows[0]?.n ?? 0;
