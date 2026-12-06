@@ -41,31 +41,47 @@ export function dependabotEcosystem(branch: string): string | null {
   return /^dependabot\/([^/]+)\//.exec(branch)?.[1] ?? null;
 }
 
-export type DependabotItem = { id: string; branch: string; labels: readonly string[]; createdAt: Date };
+export type DependabotItem = {
+  id: string;
+  branch: string;
+  title: string;
+  labels: readonly string[];
+  createdAt: Date;
+};
+
+/** 'major' for "Bump x from 1.2.3 to 2.0.0", 'minor' for patch and minor bumps, null when unparseable. */
+export function dependabotBump(title: string): 'major' | 'minor' | null {
+  const m = /\bfrom v?(\d+)\S* to v?(\d+)/i.exec(title);
+  if (!m) return null;
+  return m[1] === m[2] ? 'minor' : 'major';
+}
 
 /**
- * Groups queued Dependabot PRs by ecosystem. A group is due once its oldest PR passed the
- * cool-down, at once in immediate mode, or at once when a PR carries a security label.
- * shortcut: bundle_by groups by ecosystem only, not by semver minor; refine when batches get too big.
+ * Bundles queued Dependabot PRs that passed their own cool-down (doc 04 Slice 4). An item is due once
+ * it is cooldown_hours old, at once in immediate mode, or at once with a security label and the bypass.
+ * bundle_by ecosystem: one group per ecosystem. ecosystem_and_semver_minor: patch and minor bumps of an
+ * ecosystem share a group, every major or unparseable bump gets its own.
  */
 export function dependabotGroups(
   items: readonly DependabotItem[],
   deps: Policy['dependencies'],
   now: Date,
-): { ecosystem: string; itemIds: string[]; due: boolean }[] {
-  const groups = new Map<string, DependabotItem[]>();
-  for (const item of items) {
-    const eco = dependabotEcosystem(item.branch) ?? 'unknown';
-    groups.set(eco, [...(groups.get(eco) ?? []), item]);
-  }
+): { ecosystem: string; itemIds: string[] }[] {
   const cooldownMs = deps.cooldown_hours * 3_600_000;
-  return [...groups].map(([ecosystem, group]) => {
-    const oldest = Math.min(...group.map((i) => i.createdAt.getTime()));
-    const security =
-      deps.security_advisory_bypass_cooldown && group.some((i) => i.labels.includes('security'));
-    const due = deps.mode === 'immediate' || security || now.getTime() - oldest >= cooldownMs;
-    return { ecosystem, itemIds: group.map((i) => i.id), due };
-  });
+  const groups = new Map<string, { ecosystem: string; itemIds: string[] }>();
+  for (const item of items) {
+    const security = deps.security_advisory_bypass_cooldown && item.labels.includes('security');
+    const due =
+      deps.mode === 'immediate' || security || now.getTime() - item.createdAt.getTime() >= cooldownMs;
+    if (!due) continue;
+    const ecosystem = dependabotEcosystem(item.branch) ?? 'unknown';
+    const alone = deps.bundle_by === 'ecosystem_and_semver_minor' && dependabotBump(item.title) !== 'minor';
+    const key = alone ? `${ecosystem}#${item.id}` : ecosystem;
+    const group = groups.get(key) ?? { ecosystem, itemIds: [] };
+    group.itemIds.push(item.id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 
 /** preserve mode: new items of one poll that share a label become one PENDING suggestion per label. */

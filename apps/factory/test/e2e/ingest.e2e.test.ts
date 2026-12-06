@@ -143,11 +143,11 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       n: number,
       branch: string,
       ageHours: number,
-      o: { user?: string; labels?: string[] } = {},
+      o: { user?: string; labels?: string[]; title?: string } = {},
     ) => ({
       number: n,
       html_url: `https://github.com/o/r/pull/${n}`,
-      title: `Bump ${n}`,
+      title: o.title ?? `Bump dep${n} from 1.0.0 to 1.1.0`,
       body: 'bump',
       state: 'open',
       user: { login: o.user ?? 'dependabot[bot]' },
@@ -165,6 +165,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
         pr(11, 'dependabot/npm_and_yarn/vite-6.0.1', 2),
         pr(12, 'dependabot/composer/guzzle-7.9.0', 0, { labels: ['dependencies', 'security'] }),
         pr(13, 'feature/x', 1, { user: 'alice' }),
+        pr(14, 'dependabot/npm_and_yarn/react-19.0.0', 50, { title: 'Bump react from 18.3.1 to 19.0.0' }),
       ]);
     };
     const deps = { ...workerDeps(pool, env.dataDir), github: { token: 't', fetch: stub } };
@@ -177,15 +178,18 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       { external_id: '10', status: 'QUEUED_FOR_BUNDLING', item_kind: 'dependabot_pr' },
       { external_id: '11', status: 'QUEUED_FOR_BUNDLING' },
       { external_id: '12', status: 'QUEUED_FOR_BUNDLING' },
+      { external_id: '14', status: 'QUEUED_FOR_BUNDLING' },
     ]);
 
-    expect(await bundleOnce(deps, new Date(now))).toBe(1);
+    // security bypasses the cool-down; the old major bump gets a package of its own
+    expect(await bundleOnce(deps, new Date(now))).toBe(2);
     expect(await packagesOf(env.project.id)).toMatchObject([
+      { loop_type: 'DEPENDABOT_BATCH', title: 'Dependabot: npm_and_yarn (1 update)', roles: ['primary'] },
       { loop_type: 'DEPENDABOT_BATCH', title: 'Dependabot: composer (1 update)', roles: ['primary'] },
     ]);
-    expect(await bundleOnce(deps, new Date(now + 45 * HOUR))).toBe(0); // oldest PR is 47 h old
+    expect(await bundleOnce(deps, new Date(now + 45 * HOUR))).toBe(0); // oldest minor PR is 47 h old
     expect(await bundleOnce(deps, new Date(now + 49 * HOUR))).toBe(1);
-    expect((await packagesOf(env.project.id))[1]).toMatchObject({
+    expect((await packagesOf(env.project.id))[2]).toMatchObject({
       loop_type: 'DEPENDABOT_BATCH',
       title: 'Dependabot: npm_and_yarn (2 updates)',
       roles: ['bundled', 'primary'],

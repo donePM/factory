@@ -54,7 +54,7 @@ export const PolicySchema = z.object({
       mode: z.enum(['batched_after_cooldown', 'immediate']).default('batched_after_cooldown'),
       cooldown_hours: z.number().int().nonnegative().default(48),
       security_advisory_bypass_cooldown: z.boolean().default(true),
-      bundle_by: z.string().default('ecosystem_and_semver_minor'),
+      bundle_by: z.enum(['ecosystem', 'ecosystem_and_semver_minor']).default('ecosystem_and_semver_minor'),
     })
     .prefault({}),
   gates: z

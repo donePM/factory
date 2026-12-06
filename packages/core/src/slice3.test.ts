@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { reviewVerdict, uxReviewRequired } from './gates.ts';
 import {
   adfToMarkdown,
+  dependabotBump,
   dependabotEcosystem,
   dependabotGroups,
   GithubSourceConfigSchema,
@@ -49,26 +50,37 @@ describe('ingest rules', () => {
     expect(isOwned(OwnershipRulesSchema.parse({}), { assignees: [], labels: [] })).toBe(true);
   });
 
-  it('batches Dependabot PRs per ecosystem after the cool-down, at once for security or immediate', () => {
+  it('bundles Dependabot PRs that passed their own cool-down, majors alone', () => {
     const now = new Date('2026-12-05T12:00:00Z');
     const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000);
     const deps = parsePolicy({}).dependencies;
+    const pr = (id: string, branch: string, title: string, h: number, labels: string[] = []) => ({
+      id,
+      branch: `dependabot/${branch}`,
+      title,
+      labels,
+      createdAt: hoursAgo(h),
+    });
     const items = [
-      { id: 'a', branch: 'dependabot/npm_and_yarn/lodash-4.17.21', labels: [], createdAt: hoursAgo(50) },
-      { id: 'b', branch: 'dependabot/npm_and_yarn/vite-7.1.0', labels: [], createdAt: hoursAgo(1) },
-      { id: 'c', branch: 'dependabot/composer/laravel-12.1', labels: [], createdAt: hoursAgo(1) },
+      pr('a', 'npm_and_yarn/lodash-4.17.21', 'Bump lodash from 4.17.20 to 4.17.21', 50),
+      pr('b', 'npm_and_yarn/vite-7.1.0', 'Bump vite from 7.0.1 to 7.1.0', 49),
+      pr('c', 'npm_and_yarn/react-19.0.0', 'Bump react from 18.3.1 to 19.0.0', 60),
+      pr('d', 'npm_and_yarn/zod-4.1.0', 'Bump zod from 4.0.0 to 4.1.0', 1),
+      pr('e', 'composer/laravel-12.1', 'Bump laravel/framework from 12.0 to 12.1', 1),
     ];
     expect(dependabotEcosystem(items[0]?.branch ?? '')).toBe('npm_and_yarn');
+    expect(dependabotBump('Bump the npm group with 3 updates')).toBeNull();
     expect(dependabotGroups(items, deps, now)).toEqual([
-      { ecosystem: 'npm_and_yarn', itemIds: ['a', 'b'], due: true },
-      { ecosystem: 'composer', itemIds: ['c'], due: false },
+      { ecosystem: 'npm_and_yarn', itemIds: ['a', 'b'] },
+      { ecosystem: 'npm_and_yarn', itemIds: ['c'] },
     ]);
-    const sec = [{ ...items[2], id: 'c', labels: ['security'] }] as typeof items;
-    expect(dependabotGroups(sec, deps, now)[0]?.due).toBe(true);
-    expect(dependabotGroups(sec, { ...deps, security_advisory_bypass_cooldown: false }, now)[0]?.due).toBe(
-      false,
-    );
-    expect(dependabotGroups(items.slice(2), { ...deps, mode: 'immediate' }, now)[0]?.due).toBe(true);
+    expect(dependabotGroups(items, { ...deps, bundle_by: 'ecosystem' }, now)).toEqual([
+      { ecosystem: 'npm_and_yarn', itemIds: ['a', 'b', 'c'] },
+    ]);
+    const sec = [{ ...items[4], labels: ['security'] }] as typeof items;
+    expect(dependabotGroups(sec, deps, now)).toEqual([{ ecosystem: 'composer', itemIds: ['e'] }]);
+    expect(dependabotGroups(sec, { ...deps, security_advisory_bypass_cooldown: false }, now)).toEqual([]);
+    expect(dependabotGroups(items.slice(3), { ...deps, mode: 'immediate' }, now)).toHaveLength(2);
   });
 
   it('suggests groupings for items that share a label', () => {

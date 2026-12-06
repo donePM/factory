@@ -6,6 +6,7 @@ import type { WorkerDeps } from '../worker/context.ts';
 type Row = { id: string; title: string; scope_hints_json: string[] };
 type QueuedRow = {
   id: string;
+  title: string;
   branch: string | null;
   labels_json: string[];
   external_created_at: Date | null;
@@ -13,7 +14,7 @@ type QueuedRow = {
 
 /**
  * Turns ingested items into packages (doc 03 §5b). preserve: one SMALL_TASK per item once its last
- * change is debounce_seconds old. Dependabot: one DEPENDABOT_BATCH per due ecosystem, oldest PR primary.
+ * change is debounce_seconds old. Dependabot: one DEPENDABOT_BATCH per due group (dependabotGroups), oldest PR primary.
  * shortcut: bundling.mode auto behaves like preserve; real auto-grouping comes with the classifier.
  * Returns the number of packages created.
  */
@@ -42,7 +43,7 @@ export async function bundleOnce(deps: WorkerDeps, now = new Date()): Promise<nu
     }
 
     const { rows: queued } = await deps.pool.query<QueuedRow>(
-      `SELECT id, raw_payload_json->'head'->>'ref' AS branch, labels_json, external_created_at FROM work_items
+      `SELECT id, title, raw_payload_json->'head'->>'ref' AS branch, labels_json, external_created_at FROM work_items
         WHERE project_id = $1 AND status = 'QUEUED_FOR_BUNDLING' ORDER BY external_created_at, created_at`,
       [project.id],
     );
@@ -50,13 +51,14 @@ export async function bundleOnce(deps: WorkerDeps, now = new Date()): Promise<nu
       queued.map((q) => ({
         id: q.id,
         branch: q.branch ?? '',
+        title: q.title,
         labels: q.labels_json,
         createdAt: q.external_created_at ?? now,
       })),
       project.policy.dependencies,
       now,
     );
-    for (const g of groups.filter((g) => g.due)) {
+    for (const g of groups) {
       const n = g.itemIds.length;
       await createPackageForItems(deps.pool, project, {
         loopType: 'DEPENDABOT_BATCH',
