@@ -101,6 +101,20 @@ in der `.env` des Workers, nie in der Source-Konfiguration, und erreichen nie de
 | `GITHUB_TOKEN`                                  | Issues und Dependabot-PRs lesen, PRs öffnen und kommentieren   |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud (`https://you.atlassian.net`), alle drei oder keine |
 
+**GitHub-Token anlegen** (Fine-grained, GitHub belegt das Formular über URL-Parameter vor):
+
+1. `<owner>` durch den User oder die Organisation des Repos ersetzen und die URL öffnen:
+   `https://github.com/settings/personal-access-tokens/new?name=factory-worker&target_name=<owner>&expires_in=90&contents=write&pull_requests=write&issues=read`
+2. Unter **Repository access** von Hand **Only select repositories** und das Projekt-Repo wählen
+   (dafür gibt es keinen Parameter). Vorbelegt sind Contents und Pull requests _Read and write_,
+   Issues _Read-only_; Metadata _Read-only_ setzt GitHub selbst.
+3. **Generate token**, den Token sofort kopieren (er wird nur einmal angezeigt) und als `GITHUB_TOKEN=`
+   in die `.env` eintragen, nie in Git, Chat oder `--config`.
+4. Worker neu starten: `docker compose up -d factory-worker`.
+
+Bei Organisationen muss ein Admin Fine-grained Tokens erlauben oder den Token freigeben; bis dahin
+antwortet GitHub mit 403/404.
+
 ```bash
 # Issues des Projekt-Repos, nur die von octocat, ohne Label wontfix
 factory source add --project demo --type github_issues \
