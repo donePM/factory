@@ -1,4 +1,4 @@
-import { MergePrPayloadSchema, OpenPrPayloadSchema } from '@factory/core';
+import { ClosePrPayloadSchema, MergePrPayloadSchema, OpenPrPayloadSchema } from '@factory/core';
 import { claimDue, markRetry, markSent, type OutboxRow, setPackagePr } from '../db/outbox.ts';
 import type { WorkerDeps } from '../worker/context.ts';
 import { type GithubClient, githubClient, HttpError, retryDelay } from './github.ts';
@@ -18,6 +18,14 @@ const GITHUB: Record<string, Handler> = {
     const pr = await gh.getPr(p.repo, p.pr_number);
     if (!pr.merged) throw new Error(`PR #${p.pr_number} is not merged yet`);
     await gh.comment(p.repo, p.pr_number, `Merged by the donePM factory as ${p.sha.slice(0, 12)}.`);
+  },
+  /** shortcut: a retry after the close may comment twice, until events track their sub-steps. */
+  async CLOSE_PR(gh, row) {
+    const p = ClosePrPayloadSchema.parse(row.payload_json);
+    const pr = await gh.getPr(p.repo, p.pr_number);
+    if (pr.state === 'closed') return;
+    await gh.comment(p.repo, p.pr_number, p.comment);
+    await gh.closePr(p.repo, p.pr_number);
   },
 };
 

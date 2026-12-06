@@ -111,6 +111,8 @@ export async function createPackageForItems(
 
 export type WorkItemRow = {
   id: string;
+  external_id: string | null;
+  item_kind: string;
   title: string;
   body_markdown: string | null;
   external_url: string | null;
@@ -126,7 +128,7 @@ export async function packageWorkItems(
   packageId: string,
 ): Promise<WorkItemRow[]> {
   const { rows } = await db.query<WorkItemRow>(
-    `SELECT w.id, w.title, w.body_markdown, w.external_url, w.labels_json, w.external_assignees_json,
+    `SELECT w.id, w.external_id, w.item_kind, w.title, w.body_markdown, w.external_url, w.labels_json, w.external_assignees_json,
             w.external_closed, s.ownership_rules_json
        FROM package_work_items pw JOIN work_items w ON w.id = pw.work_item_id
        LEFT JOIN project_ingest_sources s ON s.id = w.ingest_source_id

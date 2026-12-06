@@ -2,6 +2,7 @@ import { bump, decideMerge, exhaustedBudget } from '@factory/core';
 import { acquireBranchLock, releaseBranchLock } from '../../db/locks.ts';
 import { enqueue, openFactoryPrs } from '../../db/outbox.ts';
 import { counters, defer, getPackage, listTransitions, transition } from '../../db/packages.ts';
+import { packageWorkItems } from '../../db/work-items.ts';
 import { parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
@@ -9,8 +10,8 @@ import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
-import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
+import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
 /** PR limit: wait a few poll intervals (60 s by default) before trying to open the PR again. */
@@ -185,6 +186,23 @@ export const integrating: Step = async (ctx, pkg) => {
       key: `merge_pr:${pkg.id}:${head}`,
       payload: { repo, pr_number: prNumber, sha: head },
     });
+  }
+  if (repo && head && pkg.loop_type === 'DEPENDABOT_BATCH') {
+    for (const item of await packageWorkItems(pool, pkg.id)) {
+      if (item.item_kind !== 'dependabot_pr' || !item.external_id) continue;
+      await enqueue(pool, {
+        projectId: project.id,
+        packageId: pkg.id,
+        target: 'github',
+        action: 'CLOSE_PR',
+        key: `close_pr:${pkg.id}:${item.external_id}`,
+        payload: {
+          repo,
+          pr_number: Number(item.external_id),
+          comment: `Merged by the donePM factory in a batch as ${head.slice(0, 12)} on ${target}.`,
+        },
+      });
+    }
   }
   await transition(pool, {
     pkg,

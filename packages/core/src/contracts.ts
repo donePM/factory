@@ -113,3 +113,11 @@ export const MergePrPayloadSchema = z.object({
   sha: z.string().min(7),
 });
 export type MergePrPayload = z.infer<typeof MergePrPayloadSchema>;
+
+/** egress_outbox.payload_json of CLOSE_PR: a bundled Dependabot PR whose update the factory merged. */
+export const ClosePrPayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  pr_number: z.number().int().positive(),
+  comment: z.string().min(1),
+});
+export type ClosePrPayload = z.infer<typeof ClosePrPayloadSchema>;

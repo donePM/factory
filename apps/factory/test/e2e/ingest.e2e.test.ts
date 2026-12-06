@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { getPackage } from '../../src/db/packages.ts';
 import { addSource, listSources } from '../../src/db/sources.ts';
+import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { bundleOnce } from '../../src/ingest/bundle.ts';
 import { ingestOnce } from '../../src/ingest/poll.ts';
 import { backgroundTick } from '../../src/worker/run.ts';
@@ -195,6 +196,58 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       roles: ['bundled', 'primary'],
     });
     expect((await items(env.project.id)).every((i) => i.status === 'PACKAGED')).toBe(true);
+  });
+
+  it('21: closes the bundled Dependabot PRs after the batch is integrated', async () => {
+    env = await setupProject(pool, { policy: { dependencies: { mode: 'immediate' } } });
+    await addSource(pool, { projectId: env.project.id, type: 'github_prs', config: { repo: 'o/r' } });
+    const pr = (n: number) => ({
+      number: n,
+      html_url: `https://github.com/o/r/pull/${n}`,
+      title: `Bump dep${n} from 1.0.0 to 1.1.0`,
+      body: fileBlock(`deps/dep${n}.txt`, '1.1.0\n'),
+      state: 'open',
+      user: { login: 'dependabot[bot]' },
+      head: { ref: `dependabot/npm_and_yarn/dep${n}-1.1.0` },
+      labels: [{ name: 'dependencies' }],
+      assignees: [],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+    });
+    const calls: string[] = [];
+    const stub: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (init?.method === 'GET' || !init?.method) {
+        if (path === '/repos/o/r/pulls') return Response.json([pr(20), pr(21)]);
+      }
+      calls.push(`${init?.method} ${path} ${init?.body ?? ''}`);
+      return Response.json({ number: 1, html_url: 'https://github.com/o/r/pull/1', state: 'open' });
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    await ingestOnce(deps);
+    expect(await bundleOnce(deps)).toBe(1);
+    const [batch] = await packagesOf(env.project.id);
+    await drain(deps);
+    expect(await stateOf(pool, batch?.id as string)).toBe('COMPLETED');
+
+    const { rows } = await pool.query<{ idempotency_key: string; payload_json: unknown }>(
+      `SELECT idempotency_key, payload_json FROM egress_outbox
+        WHERE package_id = $1 AND action_type = 'CLOSE_PR' ORDER BY idempotency_key`,
+      [batch?.id],
+    );
+    expect(rows.map((r) => r.payload_json)).toMatchObject([
+      { repo: 'o/r', pr_number: 20 },
+      { repo: 'o/r', pr_number: 21 },
+    ]);
+    expect(await dispatchOnce(deps)).toBe(2);
+    expect(calls.filter((c) => c.startsWith('PATCH')).sort()).toEqual([
+      'PATCH /repos/o/r/pulls/20 {"state":"closed"}',
+      'PATCH /repos/o/r/pulls/21 {"state":"closed"}',
+    ]);
+    expect(calls.filter((c) => c.startsWith('POST /repos/o/r/issues/20/comments'))).toHaveLength(1);
   });
 
   it('19: polls Jira with JQL, cursor and pages; ADF body; ownership by assignee', async () => {
