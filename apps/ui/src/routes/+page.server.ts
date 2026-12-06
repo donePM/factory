@@ -1,4 +1,4 @@
-import { listPackages, listProjects } from '@factory/app/api';
+import { listPackages, listProjects, projectStatus } from '@factory/app/api';
 import { db } from '#lib/server/db.ts';
 import type { PageServerLoad } from './$types';
 
@@ -9,6 +9,7 @@ export const load: PageServerLoad = async ({ url }) => {
   const packages = (await listPackages(db(), project?.id)).filter((p) => !state || p.state === state);
   const slugs = Object.fromEntries(projects.map((p) => [p.id, p.slug]));
   return {
+    status: await projectStatus(db()),
     projects: projects.map((p) => p.slug),
     filter: { project: project?.slug ?? '', state: state ?? '' },
     packages: packages.reverse().map((p) => ({
