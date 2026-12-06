@@ -167,15 +167,22 @@ export async function createPackageForItems(
   project: ProjectRow,
   p: Omit<NewPackage, 'actor'>,
 ): Promise<PackageRow> {
-  return withTx(pool, async (client) => {
-    const res = await client.query(
-      `UPDATE work_items SET status = 'PACKAGED'
-        WHERE id = ANY($1::uuid[]) AND status IN ('INGESTED', 'QUEUED_FOR_BUNDLING')`,
-      [p.itemIds],
-    );
-    if (res.rowCount !== p.itemIds.length) throw new Error('work items changed while packaging');
-    return insertPackage(client, project, { ...p, actor: 'ingest' });
-  });
+  return withTx(pool, (client) => packageItems(client, project, { ...p, actor: 'ingest' }));
+}
+
+/** createPackageForItems inside a running transaction, with the caller's actor. */
+export async function packageItems(
+  client: pg.PoolClient,
+  project: Pick<ProjectRow, 'id' | 'default_branch'>,
+  p: NewPackage,
+): Promise<PackageRow> {
+  const res = await client.query(
+    `UPDATE work_items SET status = 'PACKAGED'
+      WHERE id = ANY($1::uuid[]) AND status IN ('INGESTED', 'QUEUED_FOR_BUNDLING')`,
+    [p.itemIds],
+  );
+  if (res.rowCount !== p.itemIds.length) throw new Error('work items changed while packaging');
+  return insertPackage(client, project, p);
 }
 
 export type WorkItemRow = {

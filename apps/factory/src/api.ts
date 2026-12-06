@@ -14,7 +14,16 @@ export {
   signSession,
   type UiAuth,
 } from './auth/ui-session.ts';
-export { approvePackage, cancelPackage, resetPackage, retryPackage } from './cli/actions.ts';
+export {
+  approvePackage,
+  cancelPackage,
+  parseSlices,
+  rescopePackage,
+  resetPackage,
+  resumeAfterFix,
+  retryPackage,
+  splitPackage,
+} from './cli/actions.ts';
 export { databaseUrl } from './config.ts';
 export {
   findPackage,
@@ -25,6 +34,20 @@ export {
   type TransitionRow,
 } from './db/packages.ts';
 export { createPool } from './db/pool.ts';
-export { listProjects, type ProjectRow } from './db/projects.ts';
+export {
+  findProject,
+  listProjects,
+  type ProjectRow,
+  type ProjectStatus,
+  projectStatus,
+  updateProject,
+} from './db/projects.ts';
 export { listReviews, type ReviewRow } from './db/reviews.ts';
+export { addSource, listSources, SOURCE_TYPES, type SourceRow, updateSource } from './db/sources.ts';
+export {
+  acceptSuggestion,
+  dismissSuggestion,
+  listSuggestions,
+  type SuggestionRow,
+} from './db/suggestions.ts';
 export { type DiffStat, diffStat } from './git/worktree.ts';

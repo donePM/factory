@@ -1,7 +1,9 @@
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { getPackage } from '../../src/db/packages.ts';
-import { addSource, listSources } from '../../src/db/sources.ts';
+import { findProject, projectStatus, updateProject } from '../../src/db/projects.ts';
+import { addSource, listSources, updateSource } from '../../src/db/sources.ts';
+import { acceptSuggestion, dismissSuggestion, listSuggestions } from '../../src/db/suggestions.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { bundleOnce } from '../../src/ingest/bundle.ts';
 import { ingestOnce } from '../../src/ingest/poll.ts';
@@ -510,5 +512,86 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     ]);
     expect(await bundleOnce(deps, new Date(Date.now() + 1000))).toBe(2);
     expect((await packagesOf(env.project.id)).map((p) => p.loop_type)).toEqual(['PRD_FEATURE', 'SMALL_TASK']);
+  });
+
+  it('28: a grouping suggestion holds its items until accepted (one package), dismissed or expired', async () => {
+    env = await setupProject(pool, { policy: { bundling: { debounce_seconds: 0 } } });
+    await addSource(pool, { projectId: env.project.id, type: 'github_issues', config: {} });
+    const issue = (n: number, label: string) => ({
+      number: n,
+      html_url: `https://github.com/o/r/issues/${n}`,
+      title: `Issue ${n}`,
+      body: '',
+      state: 'open',
+      labels: [{ name: label }],
+      assignees: [],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: `2026-12-01T10:0${n}:00Z`,
+    });
+    let page = [issue(1, 'auth'), issue(2, 'auth'), issue(3, 'billing'), issue(4, 'billing')];
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: (async () => Response.json(page)) as typeof fetch, repoOf: () => 'o/r' },
+    };
+    await ingestOnce(deps);
+    const later = new Date(Date.now() + 1000);
+    expect(await bundleOnce(deps, later)).toBe(0);
+    const [billing, auth] = (await listSuggestions(pool)).filter((g) => g.project_id === env.project.id);
+    expect(auth?.items.map((i) => i.title)).toEqual(['Issue 1', 'Issue 2']);
+    expect((await projectStatus(pool)).find((t) => t.id === env.project.id)).toMatchObject({
+      suggestions: 2,
+    });
+
+    const pkg = await acceptSuggestion(pool, auth?.id as string, 'ui:test');
+    expect(pkg).toMatchObject({ loop_type: 'SMALL_TASK', title: 'Issue 1 (+1 more)' });
+    await expect(acceptSuggestion(pool, auth?.id as string, 'ui:test')).rejects.toThrow(/not pending/);
+    await dismissSuggestion(pool, billing?.id as string);
+    expect(await bundleOnce(deps, later)).toBe(2);
+    expect((await packagesOf(env.project.id)).map((p) => p.roles)).toEqual([
+      ['bundled', 'primary'],
+      ['primary'],
+      ['primary'],
+    ]);
+
+    page = [issue(5, 'ops'), issue(6, 'ops')];
+    await ingestOnce(deps);
+    expect(await bundleOnce(deps, later)).toBe(0);
+    expect(await bundleOnce(deps, new Date(Date.now() + 25 * HOUR))).toBe(2);
+    const { rows } = await pool.query(
+      'SELECT status FROM grouping_suggestions WHERE project_id = $1 ORDER BY created_at',
+      [env.project.id],
+    );
+    expect(rows.map((r) => r.status).sort()).toEqual(['ACCEPTED', 'DISMISSED', 'EXPIRED']);
+  });
+
+  it('29: the project and source editors validate like the CLI and never store credentials', async () => {
+    env = await setupProject(pool);
+    await expect(
+      updateProject(pool, env.project.id, { commands: { test: 1 }, policy: {} }),
+    ).rejects.toThrow();
+    await updateProject(pool, env.project.id, {
+      commands: { test: 'true' },
+      policy: { gates: { ux_review: 'never' } },
+    });
+    expect((await findProject(pool, env.project.id))?.commands_json).toEqual({ test: 'true' });
+
+    const src = await addSource(pool, {
+      projectId: env.project.id,
+      type: 'jira',
+      config: { project_key: 'AB' },
+    });
+    await expect(
+      updateSource(pool, src.id, {
+        config: { project_key: 'AB', api_token: 'x' },
+        ownership: {},
+        isEnabled: true,
+      }),
+    ).rejects.toThrow();
+    const off = await updateSource(pool, src.id, {
+      config: { project_key: 'CD' },
+      ownership: { required_labels: ['factory'] },
+      isEnabled: false,
+    });
+    expect(off).toMatchObject({ config_json: { project_key: 'CD' }, is_enabled: false });
   });
 });
