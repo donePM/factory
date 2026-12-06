@@ -28,6 +28,10 @@ updates:
           - laravel-vite-plugin
           - '@tailwindcss/vite'
           - vitest
+    ignore:
+      # svelte-check 4.7 (apps/ui) runs on TS 6 only, SvelteKit needs TS >= 7.1; drop once 7.1 is stable.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directory: /docker
     schedule:
