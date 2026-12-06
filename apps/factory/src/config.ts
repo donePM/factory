@@ -1,6 +1,9 @@
 import { hostname } from 'node:os';
 import { z } from 'zod';
 
+export const EXECUTION_TARGETS = ['local', 'hybrid', 'cloud'] as const;
+export type ExecutionTarget = (typeof EXECUTION_TARGETS)[number];
+
 const seconds = (fallback: number) => z.coerce.number().positive().default(fallback);
 
 const WorkerEnvSchema = z
@@ -27,6 +30,12 @@ const WorkerEnvSchema = z
     JIRA_EMAIL: z.string().optional(),
     JIRA_API_TOKEN: z.string().optional(),
     INGEST_INTERVAL_SECONDS: seconds(60),
+    // Which projects this worker claims (doc 10 §3): a laptop takes local and hybrid, a cloud container cloud.
+    WORKER_EXECUTION_TARGETS: z
+      .string()
+      .default('local,hybrid')
+      .transform((v) => v.split(',').map((t) => t.trim()))
+      .pipe(z.array(z.enum(EXECUTION_TARGETS)).min(1)),
   })
   .refine((e) => !e.GITHUB_APP_ID === !e.GITHUB_APP_PRIVATE_KEY_PATH, {
     message: 'GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH go together',
@@ -56,6 +65,7 @@ export type WorkerConfig = {
   githubApp: { appId: string; privateKeyPath: string } | undefined;
   jira: { baseUrl: string; email: string; apiToken: string } | undefined;
   ingestSeconds: number;
+  executionTargets: ExecutionTarget[];
 };
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -82,6 +92,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
         ? { baseUrl: e.JIRA_BASE_URL.replace(/\/+$/, ''), email: e.JIRA_EMAIL, apiToken: e.JIRA_API_TOKEN }
         : undefined,
     ingestSeconds: e.INGEST_INTERVAL_SECONDS,
+    executionTargets: e.WORKER_EXECUTION_TARGETS,
   };
 }
 

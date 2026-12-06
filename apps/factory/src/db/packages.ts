@@ -104,18 +104,20 @@ function patchSql(patch: PackagePatch, firstParam: number): { sql: string; value
 }
 
 /**
- * Leases the next schedulable package (worker state, available, lease free or expired, dependency done).
+ * Leases the next schedulable package (worker state, available, lease free or expired, dependency done,
+ * project in one of the worker's execution targets).
  * SKIP LOCKED makes concurrent claims pick different rows.
  */
 export async function claimNext(
   pool: pg.Pool,
   workerId: string,
   leaseSeconds: number,
+  targets: readonly string[] = ['local', 'hybrid'],
 ): Promise<PackageRow | null> {
   const { rows } = await pool.query<PackageRow>(
     `WITH candidate AS (
        SELECT p.id FROM execution_packages p
-       JOIN projects pr ON pr.id = p.project_id AND pr.is_active
+       JOIN projects pr ON pr.id = p.project_id AND pr.is_active AND pr.execution_target = ANY($4::text[])
        WHERE p.state = ANY($3::text[])
          AND p.available_at <= now()
          AND (p.lease_expires_at IS NULL OR p.lease_expires_at < now())
@@ -129,7 +131,7 @@ export async function claimNext(
         SET lease_owner = $1, lease_expires_at = now() + make_interval(secs => $2)
        FROM candidate WHERE p.id = candidate.id
      RETURNING p.*`,
-    [workerId, leaseSeconds, WORKER_STATES],
+    [workerId, leaseSeconds, WORKER_STATES, targets],
   );
   return rows[0] ?? null;
 }

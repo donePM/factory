@@ -75,6 +75,7 @@ export function workerDeps(
       githubApp: undefined,
       jira: undefined,
       ingestSeconds: 60,
+      executionTargets: ['local', 'hybrid'],
       ...over,
     },
   };

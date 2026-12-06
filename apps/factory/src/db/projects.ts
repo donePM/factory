@@ -11,6 +11,7 @@ export type ProjectRow = {
   commands_json: unknown;
   policy_json: unknown;
   is_active: boolean;
+  execution_target: 'local' | 'hybrid' | 'cloud';
 };
 
 export type Project = ProjectRow & { commands: Commands; policy: Policy };
@@ -24,15 +25,24 @@ export async function insertProject(
     defaultBranch: string;
     commands: unknown;
     policy: unknown;
+    executionTarget?: 'local' | 'hybrid' | 'cloud';
   },
 ): Promise<ProjectRow> {
   // Validate before storing so a broken config fails at `project add`, not inside a worker.
   parseCommands(p.commands);
   parsePolicy(p.policy);
   const { rows } = await db.query<ProjectRow>(
-    `INSERT INTO projects (slug, name, repo_url, default_branch, commands_json, policy_json)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [p.slug, p.name, p.repoUrl, p.defaultBranch, p.commands ?? {}, p.policy ?? {}],
+    `INSERT INTO projects (slug, name, repo_url, default_branch, commands_json, policy_json, execution_target)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [
+      p.slug,
+      p.name,
+      p.repoUrl,
+      p.defaultBranch,
+      p.commands ?? {},
+      p.policy ?? {},
+      p.executionTarget ?? 'local',
+    ],
   );
   return rows[0] as ProjectRow;
 }

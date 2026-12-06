@@ -46,7 +46,7 @@ const INFRA_BACKOFF_SECONDS = 30;
  */
 export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<boolean> {
   const { pool, cfg, log } = deps;
-  const claimed = await claimNext(pool, cfg.workerId, cfg.leaseSeconds);
+  const claimed = await claimNext(pool, cfg.workerId, cfg.leaseSeconds, cfg.executionTargets);
   if (!claimed) return false;
   let pkg: PackageRow = claimed;
 

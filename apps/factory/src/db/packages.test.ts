@@ -97,6 +97,17 @@ describe('package db layer', () => {
     expect(await claimNext(pool, 'w2', 60)).toBeNull();
   });
 
+  it("claims only projects in the worker's execution targets", async () => {
+    await add();
+    await pool.query(`UPDATE projects SET execution_target = 'cloud' WHERE id = $1`, [project.id]);
+    try {
+      expect(await claimNext(pool, 'laptop', 60)).toBeNull();
+      expect((await claimNext(pool, 'aws', 60, ['cloud']))?.project_id).toBe(project.id);
+    } finally {
+      await pool.query(`UPDATE projects SET execution_target = 'local' WHERE id = $1`, [project.id]);
+    }
+  });
+
   it('lets another worker take over an expired lease', async () => {
     await add();
     const pkg = await claimNext(pool, 'w1', 60);
