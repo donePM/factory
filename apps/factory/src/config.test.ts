@@ -46,4 +46,12 @@ describe('worker config', () => {
     expect(cfg.githubApp).toEqual({ appId: '1', privateKeyPath: '/k/app.pem' });
     expect(loadWorkerConfig(base).githubApp).toBeUndefined();
   });
+
+  it('claims local and hybrid projects unless WORKER_EXECUTION_TARGETS says otherwise', () => {
+    expect(loadWorkerConfig(base).executionTargets).toEqual(['local', 'hybrid']);
+    expect(loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'cloud' }).executionTargets).toEqual([
+      'cloud',
+    ]);
+    expect(() => loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'aws' })).toThrow();
+  });
 });

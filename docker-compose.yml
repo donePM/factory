@@ -70,6 +70,7 @@ services:
       JIRA_EMAIL: ${JIRA_EMAIL:-}
       JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
       INGEST_INTERVAL_SECONDS: ${INGEST_INTERVAL_SECONDS:-60}
+      WORKER_EXECUTION_TARGETS: ${WORKER_EXECUTION_TARGETS:-local,hybrid}
     volumes:
       - ${FACTORY_DATA_DIR}:${FACTORY_DATA_DIR}
       - ${HOST_LOCAL_REMOTES_DIR:-./.local-remotes}:/remotes

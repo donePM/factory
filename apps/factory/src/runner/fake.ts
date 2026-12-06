@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { PlannerOutput, ReviewerKind, ReviewerOutput, SecurityOutput } from '@factory/core';
 import type {
   AgentRunner,
+  AgentUsage,
   CoderInput,
   PlannerInput,
   PlannerRunResult,
@@ -61,6 +62,8 @@ export class FakeRunner implements AgentRunner {
   readonly securityCalls: SecurityInput[] = [];
   readonly reviewerCalls: { kind: ReviewerKind; input: ReviewerInput }[] = [];
   readonly plannerCalls: PlannerInput[] = [];
+  /** Returned by every run when set: token budget tests. */
+  usage: AgentUsage | undefined;
   readonly #script: FakeScript;
   readonly #security: FakeSecurityScript;
   readonly #reviewer: FakeReviewerScript;
@@ -78,32 +81,39 @@ export class FakeRunner implements AgentRunner {
     this.#planner = planner;
   }
 
+  #usage(): { usage?: AgentUsage } {
+    return this.usage ? { usage: this.usage } : {};
+  }
+
   async runPlanner(input: PlannerInput): Promise<PlannerRunResult> {
     this.plannerCalls.push(input);
     const res = this.#planner(input);
-    if ('fail' in res) return { ok: false, error: res.fail, log: `fake planner: ${res.fail}` };
-    return { ok: true, output: res, log: `fake planner: ${JSON.stringify(res)}` };
+    if ('fail' in res)
+      return { ok: false, error: res.fail, log: `fake planner: ${res.fail}`, ...this.#usage() };
+    return { ok: true, output: res, log: `fake planner: ${JSON.stringify(res)}`, ...this.#usage() };
   }
 
   async runReviewer(kind: ReviewerKind, input: ReviewerInput): Promise<ReviewerRunResult> {
     this.reviewerCalls.push({ kind, input });
     const res = this.#reviewer(kind, input);
-    if ('fail' in res) return { ok: false, error: res.fail, log: `fake ${kind}: ${res.fail}` };
-    return { ok: true, output: res, log: `fake ${kind}: ${JSON.stringify(res)}` };
+    if ('fail' in res)
+      return { ok: false, error: res.fail, log: `fake ${kind}: ${res.fail}`, ...this.#usage() };
+    return { ok: true, output: res, log: `fake ${kind}: ${JSON.stringify(res)}`, ...this.#usage() };
   }
 
   async runSecurity(input: SecurityInput): Promise<SecurityRunResult> {
     this.securityCalls.push(input);
     const res = this.#security(input);
-    if ('fail' in res) return { ok: false, error: res.fail, log: `fake security: ${res.fail}` };
-    return { ok: true, output: res, log: `fake security: ${JSON.stringify(res)}` };
+    if ('fail' in res)
+      return { ok: false, error: res.fail, log: `fake security: ${res.fail}`, ...this.#usage() };
+    return { ok: true, output: res, log: `fake security: ${JSON.stringify(res)}`, ...this.#usage() };
   }
 
   async runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
     this.calls.push(input);
     const step = await this.#script(input);
     if (step.delayMs) await sleep(step.delayMs, undefined, { signal: opts.signal });
-    if (step.fail) return { ok: false, error: step.fail, log: `fake: ${step.fail}` };
+    if (step.fail) return { ok: false, error: step.fail, log: `fake: ${step.fail}`, ...this.#usage() };
     const changed: string[] = [];
     for (const [path, content] of Object.entries(step.files ?? {})) {
       const abs = resolve(opts.cwd, path);
@@ -121,6 +131,7 @@ export class FakeRunner implements AgentRunner {
       ok: true,
       output: { summary, changed_files: changed, notes: '' },
       log: `fake: ${summary}\n${changed.join('\n')}`,
+      ...this.#usage(),
     };
   }
 }

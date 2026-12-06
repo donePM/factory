@@ -1,5 +1,5 @@
 import { type ReviewerKind, ReviewerOutputSchema, reviewVerdict, uxReviewRequired } from '@factory/core';
-import { counters, transition } from '../../db/packages.ts';
+import { counters, recordUsage, transition } from '../../db/packages.ts';
 import { finishReview, startReview } from '../../db/reviews.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
@@ -41,17 +41,15 @@ export const reviewing: Step = async (ctx, pkg) => {
   );
   try {
     const settled = await Promise.allSettled(
-      kinds.map((kind) =>
-        ctx.runner.runReviewer(
+      kinds.map(async (kind) => {
+        const res = await ctx.runner.runReviewer(
           kind,
           kind === 'UX_A11Y' && a11y ? { ...input, a11yReport: a11y.report } : input,
-          {
-            cwd: wt,
-            signal,
-            timeoutMs: cfg.agentTimeoutSeconds * 1000,
-          },
-        ),
-      ),
+          { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
+        );
+        await recordUsage(pool, pkg.id, res.usage);
+        return res;
+      }),
     );
     checkAborted(signal);
     const results = [];

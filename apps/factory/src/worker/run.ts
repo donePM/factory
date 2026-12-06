@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isTimedOut, isWorkerState, type WorkerState } from '@factory/core';
+import { isTimedOut, isWorkerState, tokensExhausted, type WorkerState } from '@factory/core';
 import { tryAdvisoryLock } from '../db/locks.ts';
 import {
   claimNext,
@@ -15,6 +15,7 @@ import { dispatchOnce } from '../egress/dispatch.ts';
 import { bundleOnce } from '../ingest/bundle.ts';
 import { ingestOnce } from '../ingest/poll.ts';
 import { checkAborted, type Step, type StepContext, type WorkerDeps } from './context.ts';
+import { housekeepOnce } from './housekeeping.ts';
 import { holdLease } from './lease.ts';
 import { awaitingIntegration } from './steps/awaiting-integration.ts';
 import { implementing } from './steps/implementing.ts';
@@ -46,7 +47,7 @@ const INFRA_BACKOFF_SECONDS = 30;
  */
 export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<boolean> {
   const { pool, cfg, log } = deps;
-  const claimed = await claimNext(pool, cfg.workerId, cfg.leaseSeconds);
+  const claimed = await claimNext(pool, cfg.workerId, cfg.leaseSeconds, cfg.executionTargets);
   if (!claimed) return false;
   let pkg: PackageRow = claimed;
 
@@ -80,6 +81,25 @@ export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<bool
           summary: `package ran longer than ${project.policy.budgets.package_timeout_minutes} minutes`,
           patch: {
             escalation_context_json: { budget: 'timeout', counters: counters(pkg), state: pkg.state },
+          },
+        });
+        break;
+      }
+      if (tokensExhausted(pkg.tokens_used, project.policy.budgets)) {
+        await transition(pool, {
+          pkg,
+          to: 'ESCALATED',
+          workerId: cfg.workerId,
+          reasonCode: 'BUDGET_EXHAUSTED',
+          summary: `tokens budget exhausted: ${pkg.tokens_used} >= max_tokens_per_package ${project.policy.budgets.max_tokens_per_package}`,
+          patch: {
+            escalation_context_json: {
+              budget: 'tokens',
+              tokens_used: pkg.tokens_used,
+              cost_usd: pkg.cost_usd,
+              counters: counters(pkg),
+              state: pkg.state,
+            },
           },
         });
         break;
@@ -142,7 +162,10 @@ export async function runWorker(deps: WorkerDeps, stop: AbortSignal): Promise<vo
   deps.log.info('worker stopped');
 }
 
-/** Egress and ingest run in the worker; advisory locks keep each to one worker at a time. */
+/**
+ * Egress and ingest run in the worker; advisory locks keep each to one worker at a time.
+ * Housekeeping runs at the ingest interval.
+ */
 export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<void> {
   await tryAdvisoryLock(deps.pool, 'factory:egress', () => dispatchOnce(deps)).catch((err: unknown) =>
     deps.log.error({ err }, 'egress dispatch error'),
@@ -152,4 +175,6 @@ export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<
     await ingestOnce(deps);
     await bundleOnce(deps);
   }).catch((err: unknown) => deps.log.error({ err }, 'ingest error'));
+  // Every worker, not one: worktrees live on each worker's own disk.
+  await housekeepOnce(deps).catch((err: unknown) => deps.log.error({ err }, 'housekeeping error'));
 }

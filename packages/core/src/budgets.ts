@@ -32,6 +32,11 @@ export function exhaustedBudget(
   return null;
 }
 
+/** Agent tokens of all runs of the package, without cache reads (doc 10 §2). */
+export function tokensExhausted(tokensUsed: number, budgets: Policy['budgets']): boolean {
+  return budgets.max_tokens_per_package !== undefined && tokensUsed >= budgets.max_tokens_per_package;
+}
+
 /** Package timeout counts from the moment the package left READY. */
 export function isTimedOut(startedAt: Date | null, now: Date, budgets: Policy['budgets']): boolean {
   if (!startedAt) return false;

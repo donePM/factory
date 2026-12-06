@@ -1,5 +1,5 @@
-import { PlannerOutputSchema, subSlices } from '@factory/core';
-import { transition } from '../../db/packages.ts';
+import { PlannerOutputSchema, packageScope, subSlices } from '@factory/core';
+import { recordUsage, transition } from '../../db/packages.ts';
 import { insertSubSlices, packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
 import { removeWorktree } from '../../git/worktree.ts';
@@ -7,9 +7,10 @@ import { writeArtifact } from '../artifacts.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
+import { startInScope } from './ready.ts';
 
 /**
- * PLANNING → IMPLEMENTING with the execution plan, or → CANCELLED (SPLIT) with one PRD_FEATURE
+ * PLANNING → IMPLEMENTING with the execution plan (→ READY with SCOPE_WAIT on a scope overlap), or → CANCELLED (SPLIT) with one PRD_FEATURE
  * package per sub-slice when the plan exceeds pr_size_guardrails.max_files (doc 03 §3).
  * A failed planner run throws: the worker's infra retry handles it.
  */
@@ -29,6 +30,7 @@ export const planning: Step = async (ctx, pkg) => {
     },
     { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
   );
+  await recordUsage(pool, pkg.id, res.usage);
   checkAborted(signal);
   const art = await writeArtifact(cfg.dataDir, pkg.id, 'plan', res.log);
   if (!res.ok) throw new Error(`planner failed: ${res.error}`);
@@ -62,11 +64,28 @@ export const planning: Step = async (ctx, pkg) => {
     );
     return null;
   }
-  // shortcut: PLANNING → IMPLEMENTING skips the scope check of READY, add it with the slice-6 scheduler.
-  return enterImplementing(
+  // The plan reveals the files; wait in READY (plan kept) while a running package touches them.
+  return startInScope(
     ctx,
     pkg,
-    { reason_code: 'PLANNED', summary: `plan ready: ${out.estimated_files.length} file(s)` },
-    { patch },
+    packageScope({ scope_hints_json: pkg.scope_hints_json, estimated_files_json: out.estimated_files }),
+    (blocker) =>
+      transition(pool, {
+        pkg,
+        to: 'READY',
+        workerId: cfg.workerId,
+        reasonCode: 'SCOPE_WAIT',
+        summary: `plan ready, waiting for package ${blocker.id.slice(0, 8)} with an overlapping scope`,
+        context: { blocker: blocker.id, log_path: art.path },
+        patch,
+        deferSeconds: cfg.waitSeconds,
+      }),
+    () =>
+      enterImplementing(
+        ctx,
+        pkg,
+        { reason_code: 'PLANNED', summary: `plan ready: ${out.estimated_files.length} file(s)` },
+        { patch },
+      ),
   );
 };

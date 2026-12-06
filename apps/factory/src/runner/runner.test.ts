@@ -68,6 +68,27 @@ describe('runner', () => {
     expect(parseCliOutput('garbage', CoderOutputSchema).error).toMatch(/JSON/);
   });
 
+  it('reads tokens without cache reads and the cost, also from failed runs', () => {
+    const usage = {
+      input_tokens: 10,
+      output_tokens: 200,
+      cache_creation_input_tokens: 1000,
+      cache_read_input_tokens: 50_000,
+    };
+    expect(
+      parseCliOutput(
+        JSON.stringify({ structured_output: good, usage, total_cost_usd: 0.25 }),
+        CoderOutputSchema,
+      ).usage,
+    ).toEqual({ tokens: 1210, costUsd: 0.25 });
+    expect(
+      parseCliOutput(JSON.stringify({ is_error: true, usage, total_cost_usd: 0.1 }), CoderOutputSchema).usage,
+    ).toEqual({ tokens: 1210, costUsd: 0.1 });
+    expect(
+      parseCliOutput(JSON.stringify({ structured_output: good }), CoderOutputSchema).usage,
+    ).toBeUndefined();
+  });
+
   it('puts work items, diff and re-loop context into the prompt', () => {
     const p = coderPrompt(
       input({

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { decideMerge } from './automerge.ts';
-import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut } from './budgets.ts';
+import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut, tokensExhausted } from './budgets.ts';
 import { CoderOutputSchema } from './contracts.ts';
 import { parseCommands, parsePolicy } from './policy.ts';
-import { literalPrefix, scopesOverlap } from './scope.ts';
+import { literalPrefix, packageScope, scopesOverlap } from './scope.ts';
 import { securityVerdict } from './security.ts';
 
 describe('policy', () => {
@@ -154,6 +154,13 @@ describe('budgets', () => {
     expect(exhaustedBudget(AttemptCountersSchema.parse({ review: 2 }), budgets)).toBe('review');
   });
 
+  it('limits tokens only when max_tokens_per_package is set', () => {
+    expect(tokensExhausted(10_000_000, budgets)).toBe(false);
+    const capped = parsePolicy({ budgets: { max_tokens_per_package: 1000 } }).budgets;
+    expect(tokensExhausted(999, capped)).toBe(false);
+    expect(tokensExhausted(1000, capped)).toBe(true);
+  });
+
   it('times out after package_timeout_minutes', () => {
     const start = new Date('2026-01-01T10:00:00Z');
     expect(isTimedOut(start, new Date('2026-01-01T10:45:00Z'), budgets)).toBe(false);
@@ -175,6 +182,14 @@ describe('scope', () => {
     expect(scopesOverlap(['app/Http/**'], ['app/HttpClient/**'])).toBe(false);
     expect(scopesOverlap([], ['app/**'])).toBe(false);
     expect(scopesOverlap(['*.css'], ['app/x.php'])).toBe(true);
+  });
+
+  it('adds the estimated files of a plan to the scope hints', () => {
+    expect(packageScope({ scope_hints_json: ['app/**'], estimated_files_json: ['db/1.sql'] })).toEqual([
+      'app/**',
+      'db/1.sql',
+    ]);
+    expect(packageScope({ scope_hints_json: [], estimated_files_json: null })).toEqual([]);
   });
 });
 

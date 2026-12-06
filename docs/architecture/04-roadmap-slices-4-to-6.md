@@ -37,11 +37,11 @@ Ziel: Vollständige Bedienbarkeit für Human-on-the-Loop-Ausnahmen, Gruppierungs
 ## Slice 6: Scope-Conflict-Scheduling, Observability & Hybrid/Cloud-Readiness
 Ziel: Stabile Parallelisierung mehrerer Pakete pro Repo, Kosten-/Token-Kontrolle und Betrieb in `hybrid`- oder `cloud`-Topologien (z. B. AWS).
 
-- [ ] **Intelligentes Scope-Scheduling (Konfliktvermeidung vor Start):**
+- [x] **Intelligentes Scope-Scheduling (Konfliktvermeidung vor Start):**
   - Der Scheduler vergleicht `scope_hints_json` (und `estimated_files` aus `PLANNING`) eines `READY`-Pakets mit allen aktuell laufenden Paketen (`IMPLEMENTING` bis `INTEGRATING`) desselben Projekts.
   - Bei starker Pfad-/Modul-Überlappung wartet das Paket in `READY`, bis das laufende Paket integriert ist – minimiert Rebase-Konflikte schon vor Code-Generierung.
-- [ ] **Token-, Kosten- & Laufzeit-Tracking:**
+- [x] **Token-, Kosten- & Laufzeit-Tracking:**
   - Erfassung von Dauer, Exit-Codes, Token-Verbrauch und geschätzten Kosten pro Step in `state_transitions` + harte Budget-Limits pro Paket (`max_tokens_per_package` in `policy_json`).
-- [ ] **Hybrid- & Cloud-Worker-Härtung:**
+- [x] **Hybrid- & Cloud-Worker-Härtung:**
   - Striktes Trennen von `execution_target` (`local`, `hybrid`, `cloud`), sodass lokale macOS-Worker nur `local`/`hybrid`-Projekte ziehen und AWS-Container-Worker nur `cloud`-Projekte.
   - Automatisches Cleanup verwaister Worktrees (`git worktree prune`) und abgelaufener `branch_locks` durch einen periodischen Housekeeping-Job.

@@ -7,6 +7,15 @@ import type {
   SecurityOutput,
 } from '@factory/core';
 
+/** Tokens without cache reads; costUsd as reported by the agent CLI. */
+export type AgentUsage = { tokens: number; costUsd: number };
+
+/** log is the full agent transcript/output; the worker stores it as an artifact (decision 10). */
+export type AgentResult<T> = ({ ok: true; output: T } | { ok: false; error: string }) & {
+  log: string;
+  usage?: AgentUsage;
+};
+
 export type CoderInput = {
   packageId: string;
   title: string;
@@ -30,16 +39,11 @@ export type PlannerInput = {
   maxFiles: number;
 };
 
-export type PlannerRunResult =
-  | { ok: true; output: PlannerOutput; log: string }
-  | { ok: false; error: string; log: string };
+export type PlannerRunResult = AgentResult<PlannerOutput>;
 
 export type RunOptions = { cwd: string; signal: AbortSignal; timeoutMs: number };
 
-/** log is the full agent transcript/output; the worker stores it as an artifact (decision 10). */
-export type RunResult =
-  | { ok: true; output: CoderOutput; log: string }
-  | { ok: false; error: string; log: string };
+export type RunResult = AgentResult<CoderOutput>;
 
 export type SecurityInput = {
   packageId: string;
@@ -50,9 +54,7 @@ export type SecurityInput = {
   dependencyFiles: string[];
 };
 
-export type SecurityRunResult =
-  | { ok: true; output: SecurityOutput; log: string }
-  | { ok: false; error: string; log: string };
+export type SecurityRunResult = AgentResult<SecurityOutput>;
 
 export type ReviewerInput = {
   packageId: string;
@@ -62,9 +64,7 @@ export type ReviewerInput = {
   a11yReport?: string;
 };
 
-export type ReviewerRunResult =
-  | { ok: true; output: ReviewerOutput; log: string }
-  | { ok: false; error: string; log: string };
+export type ReviewerRunResult = AgentResult<ReviewerOutput>;
 
 /** Coding agent behind a swappable adapter. It edits files only; the worker commits (decision 6). */
 export interface AgentRunner {

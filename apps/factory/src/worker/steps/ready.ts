@@ -1,9 +1,10 @@
-import { isOwned, OwnershipRulesSchema, scopesOverlap } from '@factory/core';
+import { isOwned, OwnershipRulesSchema, packageScope, scopesOverlap } from '@factory/core';
+import { withAdvisoryLock } from '../../db/locks.ts';
 import { openFactoryPrs } from '../../db/outbox.ts';
-import { activePackages, defer, listTransitions, transition } from '../../db/packages.ts';
+import { activePackages, defer, listTransitions, type PackageRow, transition } from '../../db/packages.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
-import type { Step } from '../context.ts';
+import type { Step, StepContext } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
@@ -59,30 +60,43 @@ export const ready: Step = async (ctx, pkg) => {
     });
   }
 
-  // Check and start under a per-project lock, so two workers cannot start overlapping packages at once.
-  const client = await pool.connect();
-  const key = `scope:${project.id}`;
-  try {
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [key]);
-    const blocker = (await activePackages(client, project.id, pkg.id)).find((p) =>
-      scopesOverlap(pkg.scope_hints_json, p.scope_hints_json),
-    );
-    if (blocker) {
+  return startInScope(
+    ctx,
+    pkg,
+    packageScope(pkg),
+    async (blocker) => {
       ctx.log.info({ pkg: pkg.id, blocker: blocker.id }, 'scope overlap, waiting');
       await defer(pool, pkg, cfg.workerId, cfg.waitSeconds);
       return null;
-    }
-    return await enterImplementing(
-      ctx,
-      pkg,
-      { reason_code: 'CLAIMED_FROM_READY', summary: `worktree ready on ${branch}` },
-      { patch },
-    );
-  } finally {
-    await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]).catch(() => {});
-    client.release();
-  }
+    },
+    () =>
+      enterImplementing(
+        ctx,
+        pkg,
+        { reason_code: 'CLAIMED_FROM_READY', summary: `worktree ready on ${branch}` },
+        { patch },
+      ),
+  );
 };
+
+/**
+ * Starts the package unless an active package of the project overlaps the scope; then waits instead.
+ * Both run under a per-project lock, so two workers cannot start overlapping packages at once.
+ */
+export async function startInScope(
+  ctx: StepContext,
+  pkg: PackageRow,
+  scope: string[],
+  wait: (blocker: PackageRow) => Promise<PackageRow | null>,
+  start: () => Promise<PackageRow | null>,
+): Promise<PackageRow | null> {
+  return withAdvisoryLock(ctx.pool, `scope:${ctx.project.id}`, async () => {
+    const blocker = (await activePackages(ctx.pool, ctx.project.id, pkg.id)).find((p) =>
+      scopesOverlap(scope, packageScope(p)),
+    );
+    return blocker ? wait(blocker) : start();
+  });
+}
 
 /**
  * recheck_ownership_before_implement: false once every ingested ticket was closed or lost ownership.

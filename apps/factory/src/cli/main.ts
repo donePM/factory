@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import pino from 'pino';
 import { ZodError } from 'zod';
-import { databaseUrl, loadWorkerConfig } from '../config.ts';
+import { databaseUrl, EXECUTION_TARGETS, type ExecutionTarget, loadWorkerConfig } from '../config.ts';
 import { migrate } from '../db/migrate.ts';
 import { listOutbox, type OutboxStatus } from '../db/outbox.ts';
 import {
@@ -61,8 +61,21 @@ project
   .option('--branch <branch>', 'target branch', 'main')
   .option('--commands <file>', 'commands_json file')
   .option('--policy <file>', 'policy_json file')
+  .addOption(
+    new Option('--target <target>', 'execution_target: which workers claim it')
+      .choices(EXECUTION_TARGETS)
+      .default('local'),
+  )
   .action(
-    (o: { slug: string; name: string; repo: string; branch: string; commands?: string; policy?: string }) =>
+    (o: {
+      slug: string;
+      name: string;
+      repo: string;
+      branch: string;
+      commands?: string;
+      policy?: string;
+      target: ExecutionTarget;
+    }) =>
       withPool(async (pool) => {
         const row = await insertProject(pool, {
           slug: o.slug,
@@ -71,8 +84,9 @@ project
           defaultBranch: o.branch,
           commands: await readJson(o.commands),
           policy: await readJson(o.policy),
+          executionTarget: o.target,
         });
-        console.log(`project ${row.slug} ${row.id}`);
+        console.log(`project ${row.slug} ${row.id} (${row.execution_target})`);
       }),
   );
 

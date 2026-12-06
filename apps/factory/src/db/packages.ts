@@ -33,6 +33,9 @@ export type PackageRow = {
   ux_relevant: boolean;
   attempt_counters_json: unknown;
   escalation_context_json: unknown;
+  /** Agent tokens (without cache reads) and cost of all runs, never reset (doc 10 §2). */
+  tokens_used: number;
+  cost_usd: number;
   lease_owner: string | null;
   lease_expires_at: Date | null;
   approved_at: Date | null;
@@ -101,18 +104,20 @@ function patchSql(patch: PackagePatch, firstParam: number): { sql: string; value
 }
 
 /**
- * Leases the next schedulable package (worker state, available, lease free or expired, dependency done).
+ * Leases the next schedulable package (worker state, available, lease free or expired, dependency done,
+ * project in one of the worker's execution targets).
  * SKIP LOCKED makes concurrent claims pick different rows.
  */
 export async function claimNext(
   pool: pg.Pool,
   workerId: string,
   leaseSeconds: number,
+  targets: readonly string[] = ['local', 'hybrid'],
 ): Promise<PackageRow | null> {
   const { rows } = await pool.query<PackageRow>(
     `WITH candidate AS (
        SELECT p.id FROM execution_packages p
-       JOIN projects pr ON pr.id = p.project_id AND pr.is_active
+       JOIN projects pr ON pr.id = p.project_id AND pr.is_active AND pr.execution_target = ANY($4::text[])
        WHERE p.state = ANY($3::text[])
          AND p.available_at <= now()
          AND (p.lease_expires_at IS NULL OR p.lease_expires_at < now())
@@ -126,7 +131,7 @@ export async function claimNext(
         SET lease_owner = $1, lease_expires_at = now() + make_interval(secs => $2)
        FROM candidate WHERE p.id = candidate.id
      RETURNING p.*`,
-    [workerId, leaseSeconds, WORKER_STATES],
+    [workerId, leaseSeconds, WORKER_STATES, targets],
   );
   return rows[0] ?? null;
 }
@@ -194,6 +199,7 @@ export async function transition(pool: pg.Pool, input: TransitionInput): Promise
     if (to !== 'INTEGRATING') {
       await client.query('DELETE FROM branch_locks WHERE owner_package_id = $1', [pkg.id]);
     }
+    // pkg is the row the step started from: the difference is what its agent runs used.
     await insertTransition(
       client,
       pkg.id,
@@ -203,6 +209,7 @@ export async function transition(pool: pg.Pool, input: TransitionInput): Promise
       input.reasonCode,
       input.summary,
       input.context,
+      { tokens: updated.tokens_used - pkg.tokens_used, costUsd: updated.cost_usd - pkg.cost_usd },
     );
     await input.also?.(client, updated);
     return updated;
@@ -236,11 +243,40 @@ export async function insertTransition(
   reasonCode: ReasonCode,
   summary: string,
   context: unknown = {},
+  usage?: { tokens: number; costUsd: number },
 ): Promise<void> {
+  const used = usage && (usage.tokens > 0 || usage.costUsd > 0);
   await db.query(
-    `INSERT INTO state_transitions (package_id, from_state, to_state, actor, reason_code, summary, context_payload_json)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [packageId, from, to, actor, reasonCode, summary, context ?? {}],
+    `INSERT INTO state_transitions (package_id, from_state, to_state, actor, reason_code, summary, context_payload_json,
+                                    tokens_used, cost_usd)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      packageId,
+      from,
+      to,
+      actor,
+      reasonCode,
+      summary,
+      context ?? {},
+      used ? usage.tokens : null,
+      used ? usage.costUsd : null,
+    ],
+  );
+}
+
+/**
+ * Adds an agent run's usage at once, so a crash or a thrown step does not lose it; not fenced, the
+ * tokens were spent either way. The next transition records the step's share.
+ */
+export async function recordUsage(
+  db: Db,
+  packageId: string,
+  usage: { tokens: number; costUsd: number } | undefined,
+): Promise<void> {
+  if (!usage) return;
+  await db.query(
+    'UPDATE execution_packages SET tokens_used = tokens_used + $2, cost_usd = cost_usd + $3 WHERE id = $1',
+    [packageId, usage.tokens, usage.costUsd],
   );
 }
 
@@ -338,6 +374,8 @@ export type TransitionRow = {
   reason_code: ReasonCode;
   summary: string | null;
   context_payload_json: Record<string, unknown>;
+  tokens_used: number | null;
+  cost_usd: number | null;
   created_at: Date;
 };
 
@@ -362,12 +400,15 @@ export async function lastReloop(db: Db, packageId: string): Promise<TransitionR
   return rows[0] ?? null;
 }
 
-/** Packages that hold work in progress in a project (for the scope overlap check). */
+/**
+ * Packages that hold work in progress in a project (for the scope overlap check). PLANNING only reads;
+ * ESCALATED and AWAITING_HUMAN_APPROVAL keep a branch that still has to land, so they block (doc 10 §1).
+ */
 export async function activePackages(db: Db, projectId: string, exceptId: string): Promise<PackageRow[]> {
   const { rows } = await db.query<PackageRow>(
     `SELECT * FROM execution_packages
       WHERE project_id = $1 AND id <> $2
-        AND state NOT IN ('READY', 'COMPLETED', 'FAILED', 'CANCELLED')`,
+        AND state NOT IN ('READY', 'PLANNING', 'COMPLETED', 'FAILED', 'CANCELLED')`,
     [projectId, exceptId],
   );
   return rows;

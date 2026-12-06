@@ -1,5 +1,5 @@
 import { type ReloopContext, ReloopContextSchema } from '@factory/core';
-import { counters, lastReloop, transition } from '../../db/packages.ts';
+import { counters, lastReloop, recordUsage, transition } from '../../db/packages.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { filesWithConflictMarkers, restartOnTarget } from '../../git/integrate.ts';
 import { branchDiff, commitAll } from '../../git/worktree.ts';
@@ -52,6 +52,7 @@ export const implementing: Step = async (ctx, pkg) => {
     },
     { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
   );
+  await recordUsage(pool, pkg.id, res.usage);
   checkAborted(signal);
   const art = await writeArtifact(cfg.dataDir, pkg.id, 'implement', res.log);
 
