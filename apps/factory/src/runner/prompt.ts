@@ -13,6 +13,12 @@ export function coderPrompt(input: CoderInput): string {
     ...input.workItems.map((w) => `### ${w.title}\n\n${w.body}`),
   ];
   if (input.plan) parts.push('## Plan', input.plan);
+  if (input.remediation) {
+    parts.push(
+      '## Existing pull request',
+      "This branch is an open pull request by someone else. Make its failing checks pass with the smallest change; keep the author's changes and intent.",
+    );
+  }
   if (input.diff.trim()) {
     parts.push('## Changes already made on this branch', '```diff', clip(input.diff, MAX_DIFF), '```');
   }

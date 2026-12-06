@@ -2,7 +2,7 @@
 export type IngestItem = {
   externalId: string;
   url: string;
-  kind: 'issue' | 'story' | 'task' | 'dependabot_pr';
+  kind: 'issue' | 'story' | 'task' | 'dependabot_pr' | 'pr';
   title: string;
   body: string;
   labels: string[];

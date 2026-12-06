@@ -5,6 +5,7 @@ import { counters, defer, getPackage, listTransitions, transition } from '../../
 import { packageWorkItems } from '../../db/work-items.ts';
 import { parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
+import { git } from '../../git/exec.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
 import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
@@ -69,6 +70,7 @@ export const integrating: Step = async (ctx, pkg) => {
       );
     }
   }
+  if (pkg.loop_type === 'PR_REMEDIATION') return remediate(ctx, pkg, { bare, wt, branch, before, head });
   await pushBranch(wt, branch, { signal });
 
   const stat = await diffStat(wt, target);
@@ -218,3 +220,62 @@ export const integrating: Step = async (ctx, pkg) => {
   );
   return null;
 };
+
+/**
+ * PR_REMEDIATION: push the fix onto the author's branch, never merge. The fetch above refreshed
+ * origin/<branch>; if it is no longer below our start, the author pushed meanwhile and we stop
+ * rather than rewrite their commits. The lease then guards the rest of the window.
+ */
+async function remediate(
+  ctx: Parameters<Step>[0],
+  pkg: Parameters<Step>[1],
+  w: { bare: string; wt: string; branch: string; before: string | null; head: string | null },
+): Promise<null> {
+  const { cfg, pool, project, signal } = ctx;
+  const remote = `refs/remotes/origin/${w.branch}`;
+  const below = w.before
+    ? (await git(w.wt, ['merge-base', '--is-ancestor', remote, w.before], { allowFail: true })).exitCode === 0
+    : false;
+  if (!below) {
+    await transition(pool, {
+      pkg,
+      to: 'ESCALATED',
+      workerId: cfg.workerId,
+      reasonCode: 'PR_HEAD_MOVED',
+      summary: `${w.branch} got new commits while the factory worked on it`,
+      patch: {
+        escalation_context_json: { branch: w.branch, remote: await revParse(w.wt, remote), ours: w.head },
+      },
+    });
+    return null;
+  }
+  await pushBranch(w.wt, w.branch, { signal });
+  const repo = ctx.github ? (ctx.github.repoOf ?? parseGithubRepo)(project.repo_url) : null;
+  if (repo && pkg.pr_number && w.head) {
+    await enqueue(pool, {
+      projectId: project.id,
+      packageId: pkg.id,
+      target: 'github',
+      action: 'UPDATE_PR',
+      key: `update_pr:${pkg.id}:${w.head}`,
+      payload: {
+        repo,
+        pr_number: pkg.pr_number,
+        comment: `Fixed by the donePM factory as ${w.head.slice(0, 12)}.`,
+      },
+    });
+  }
+  await transition(pool, {
+    pkg,
+    to: 'COMPLETED',
+    workerId: cfg.workerId,
+    reasonCode: 'PR_UPDATED',
+    summary: `pushed ${w.head?.slice(0, 12)} to ${w.branch}`,
+    context: { commit: w.head, branch: w.branch },
+    patch: { completed_at: new Date() },
+  });
+  await withWorktreeLock(ctx, () => removeWorktree(w.bare, w.wt)).catch((err: unknown) =>
+    ctx.log.warn({ err, pkg: pkg.id }, 'worktree cleanup'),
+  );
+  return null;
+}

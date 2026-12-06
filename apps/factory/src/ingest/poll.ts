@@ -4,13 +4,14 @@ import {
   groupingSuggestions,
   isOwned,
   JiraSourceConfigSchema,
+  type LoopType,
   OwnershipRulesSchema,
 } from '@factory/core';
 import { hydrateProject, listProjects, type Project } from '../db/projects.ts';
 import { listSources, type SourceRow } from '../db/sources.ts';
 import { parseGithubRepo } from '../egress/github.ts';
 import type { WorkerDeps } from '../worker/context.ts';
-import { fetchDependabotPrs, fetchGithubIssues } from './github.ts';
+import { fetchGithubIssues, fetchGithubPrs } from './github.ts';
 import { fetchJiraIssues } from './jira.ts';
 import type { FetchResult, IngestItem } from './types.ts';
 
@@ -53,9 +54,15 @@ async function fetchSource(deps: WorkerDeps, project: Project, s: SourceRow): Pr
     GithubSourceConfigSchema.parse(s.config_json).repo ??
     (deps.github.repoOf ?? parseGithubRepo)(project.repo_url);
   if (!repo) throw new Error(`no github repo for ${project.repo_url}; set config.repo`);
-  const fetcher = s.source_type === 'github_prs' ? fetchDependabotPrs : fetchGithubIssues;
+  const fetcher = s.source_type === 'github_prs' ? fetchGithubPrs : fetchGithubIssues;
   return fetcher(deps.github, repo, s.sync_cursor);
 }
+
+const LOOP_BY_KIND: Record<string, LoopType> = {
+  dependabot_pr: 'DEPENDABOT_BATCH',
+  pr: 'PR_REMEDIATION',
+  prd: 'PRD_FEATURE',
+};
 
 /** Statuses an external update may still move; PACKAGED and later belong to the package. */
 const OPEN_STATUSES = ['INGESTED', 'QUEUED_FOR_BUNDLING', 'IGNORED_OWNERSHIP', 'CANCELLED'];
@@ -69,6 +76,9 @@ async function upsertAll(
   const rules = OwnershipRulesSchema.parse(s.ownership_rules_json);
   const fresh: { id: string; labels: string[] }[] = [];
   for (const item of items) {
+    // A prd label makes an issue or story a PRD (planned, maybe split) instead of a small task.
+    const kind =
+      item.kind !== 'dependabot_pr' && item.kind !== 'pr' && item.labels.includes('prd') ? 'prd' : item.kind;
     const status = item.closed
       ? 'CANCELLED'
       : !isOwned(rules, item)
@@ -104,7 +114,7 @@ async function upsertAll(
         s.id,
         item.externalId,
         item.url,
-        item.kind,
+        kind,
         item.title,
         item.body,
         hash,
@@ -113,7 +123,7 @@ async function upsertAll(
         JSON.stringify(item.labels),
         JSON.stringify(item.raw),
         status,
-        item.kind === 'dependabot_pr' ? 'DEPENDABOT_BATCH' : 'SMALL_TASK',
+        LOOP_BY_KIND[kind] ?? 'SMALL_TASK',
         item.createdAt,
         OPEN_STATUSES,
         JSON.stringify(item.assignees),

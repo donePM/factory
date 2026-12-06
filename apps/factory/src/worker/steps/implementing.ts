@@ -48,6 +48,7 @@ export const implementing: Step = async (ctx, pkg) => {
       reloop,
       attempt,
       plan: pkg.execution_plan_markdown,
+      remediation: pkg.loop_type === 'PR_REMEDIATION',
     },
     { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
   );

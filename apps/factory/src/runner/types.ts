@@ -18,6 +18,8 @@ export type CoderInput = {
   attempt: number;
   /** Execution plan of PLANNING (PRD_FEATURE), null for the other loop types. */
   plan: string | null;
+  /** PR_REMEDIATION: the branch is someone's open PR, fix its failing checks. */
+  remediation?: boolean;
 };
 
 export type PlannerInput = {

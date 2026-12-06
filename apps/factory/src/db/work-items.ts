@@ -68,6 +68,8 @@ type NewPackage = {
   actor: string;
   /** Sub-slice of a split PRD: its parent, its slice plan and files, every item as sub_slice. */
   slice?: { parentId: string; plan: string; estimatedFiles: string[]; uxRelevant: boolean };
+  /** PR_REMEDIATION: the existing PR and its branch, which the package works on. */
+  pr?: { number: number; url: string; branch: string } | undefined;
 };
 
 async function insertPackage(
@@ -78,8 +80,8 @@ async function insertPackage(
   const { rows } = await client.query<PackageRow>(
     `INSERT INTO execution_packages (project_id, loop_type, title, target_branch, scope_hints_json,
                                      depends_on_package_id, parent_package_id, execution_plan_markdown,
-                                     estimated_files_json, ux_relevant)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+                                     estimated_files_json, ux_relevant, branch_name, pr_number, pr_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
     [
       project.id,
       p.loopType,
@@ -91,6 +93,9 @@ async function insertPackage(
       p.slice?.plan ?? null,
       p.slice ? JSON.stringify(p.slice.estimatedFiles) : null,
       p.slice?.uxRelevant ?? false,
+      p.pr?.branch ?? null,
+      p.pr?.number ?? null,
+      p.pr?.url ?? null,
     ],
   );
   const pkg = rows[0] as PackageRow;

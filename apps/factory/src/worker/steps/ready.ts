@@ -42,8 +42,9 @@ export const ready: Step = async (ctx, pkg) => {
     return null;
   }
   const { wt, branch } = await openWorkspace(ctx, pkg, { fetch: true });
-  // READY always starts from the target: a no-op for new packages, drops old commits after a reset/retry.
-  await git(wt, ['reset', '--hard', `refs/remotes/origin/${pkg.target_branch}`], { signal: ctx.signal });
+  // READY always starts from the target (drops old commits after a reset/retry); remediation from the PR head.
+  const base = pkg.loop_type === 'PR_REMEDIATION' ? branch : pkg.target_branch;
+  await git(wt, ['reset', '--hard', `refs/remotes/origin/${base}`], { signal: ctx.signal });
   const patch = { branch_name: branch, worktree_path: wt, started_at: new Date() };
 
   // A PRD without a plan is planned first; planning only reads, so it needs no scope check.

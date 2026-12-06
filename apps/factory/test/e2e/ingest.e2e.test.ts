@@ -5,6 +5,7 @@ import { addSource, listSources } from '../../src/db/sources.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { bundleOnce } from '../../src/ingest/bundle.ts';
 import { ingestOnce } from '../../src/ingest/poll.ts';
+import { filesFromWorkItems } from '../../src/runner/fake.ts';
 import { backgroundTick } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
 import { drain, fileBlock, reasons, setupProject, stateOf, workerDeps } from './harness.ts';
@@ -368,5 +369,146 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     }
     expect(await stateOf(pool, p3?.id as string)).toBe('COMPLETED');
     expect(deps.runner.calls).toHaveLength(1);
+  });
+
+  // PR_REMEDIATION: a labelled PR of the same repo with red checks; the fix lands on its own branch.
+  const remediationSetup = async () => {
+    env = await setupProject(pool, { policy: { bundling: { debounce_seconds: 0 } } });
+    await addSource(pool, { projectId: env.project.id, type: 'github_prs', config: { repo: 'o/r' } });
+    const authorSha = await env.remote.pushCommit(
+      { 'src/app.txt': 'broken\n', 'src/author.txt': 'mine\n' },
+      'wip',
+      'fix-me',
+    );
+    const pr = (n: number, o: { labels?: string[]; fork?: boolean; draft?: boolean; ref?: string } = {}) => ({
+      number: n,
+      html_url: `https://github.com/o/r/pull/${n}`,
+      title: `PR ${n}`,
+      body: n === 30 ? `Please fix the lint.\n\n${fileBlock('src/app.txt', 'fixed\n')}` : `pr ${n}`,
+      state: 'open',
+      draft: o.draft ?? false,
+      user: { login: 'alice' },
+      head: {
+        ref: o.ref ?? 'fix-me',
+        sha: authorSha,
+        repo: { full_name: o.fork ? 'alice/r' : 'o/r' },
+      },
+      base: { ref: 'main', repo: { full_name: 'o/r' } },
+      labels: (o.labels ?? ['factory:fix']).map((name) => ({ name })),
+      assignees: [],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+    });
+    const calls: string[] = [];
+    const stub: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (!init?.method || init.method === 'GET') {
+        if (path === '/repos/o/r/pulls')
+          return Response.json([
+            pr(30),
+            pr(31, { fork: true }),
+            pr(32, { draft: true }),
+            pr(33, { labels: [] }),
+            pr(34, { ref: 'factory/abc' }),
+          ]);
+        if (path === `/repos/o/r/commits/${authorSha}/check-runs`)
+          return Response.json({
+            total_count: 2,
+            check_runs: [
+              { name: 'lint', conclusion: 'failure', output: { title: '2 lint errors in src/app.txt' } },
+              { name: 'test', conclusion: 'success', output: { title: 'ok' } },
+            ],
+          });
+      }
+      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      return Response.json({ number: 30, html_url: 'https://github.com/o/r/pull/30', state: 'open' });
+    };
+    return { authorSha, calls, stub };
+  };
+
+  it('25: remediates a factory:fix PR on its own branch and comments on it', async () => {
+    const { calls, stub } = await remediationSetup();
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const mainBefore = await env.remote.head('main');
+    await ingestOnce(deps);
+    const ingested = await items(env.project.id);
+    expect(ingested).toMatchObject([{ external_id: '30', item_kind: 'pr', status: 'INGESTED' }]);
+    expect(ingested[0]?.body_markdown).toContain('## Failing checks\n\n- lint: 2 lint errors in src/app.txt');
+    expect(ingested[0]?.body_markdown).not.toContain('- test');
+
+    expect(await bundleOnce(deps, new Date(Date.now() + 1000))).toBe(1);
+    const [p] = await packagesOf(env.project.id);
+    expect(p).toMatchObject({ loop_type: 'PR_REMEDIATION', title: 'PR 30' });
+    const pkg = await getPackage(pool, p?.id as string);
+    expect(pkg).toMatchObject({
+      branch_name: 'fix-me',
+      pr_number: 30,
+      pr_url: 'https://github.com/o/r/pull/30',
+    });
+
+    await drain(deps);
+    expect(await stateOf(pool, p?.id as string)).toBe('COMPLETED');
+    expect((await reasons(pool, p?.id as string)).at(-1)).toBe('PR_UPDATED');
+    expect(deps.runner.calls[0]?.remediation).toBe(true);
+    expect(await env.remote.show('fix-me', 'src/app.txt')).toBe('fixed');
+    expect(await env.remote.show('fix-me', 'src/author.txt')).toBe('mine');
+    expect(await env.remote.head('main')).toBe(mainBefore);
+
+    expect(await dispatchOnce(deps)).toBe(1);
+    expect(calls).toEqual(['POST /repos/o/r/issues/30/comments']);
+  });
+
+  it('26: escalates instead of force-pushing over an author commit pushed during the run', async () => {
+    const { stub } = await remediationSetup();
+    let authorHead: string | undefined;
+    const deps = {
+      ...workerDeps(pool, env.dataDir, async (input) => {
+        if (!authorHead) {
+          authorHead = await env.remote.pushCommit({ 'src/later.txt': 'later\n' }, 'author again', 'fix-me');
+        }
+        return filesFromWorkItems(input);
+      }),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    await ingestOnce(deps);
+    expect(await bundleOnce(deps, new Date(Date.now() + 1000))).toBe(1);
+    const [p] = await packagesOf(env.project.id);
+
+    await drain(deps);
+    expect(authorHead).toBeTruthy();
+    expect(await stateOf(pool, p?.id as string)).toBe('ESCALATED');
+    expect((await reasons(pool, p?.id as string)).at(-1)).toBe('PR_HEAD_MOVED');
+    expect(await env.remote.head('fix-me')).toBe(authorHead);
+  });
+
+  it('27: routes prd-labelled issues to PRD_FEATURE', async () => {
+    env = await setupProject(pool, { policy: { bundling: { debounce_seconds: 0 } } });
+    await addSource(pool, { projectId: env.project.id, type: 'github_issues', config: {} });
+    const issue = (n: number, labels: string[]) => ({
+      number: n,
+      html_url: `https://github.com/o/r/issues/${n}`,
+      title: `Issue ${n}`,
+      body: `body ${n}`,
+      state: 'open',
+      labels: labels.map((name) => ({ name })),
+      assignees: [],
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: `2026-12-01T10:0${n}:00Z`,
+    });
+    const stub: typeof fetch = async () => Response.json([issue(1, ['prd']), issue(2, ['bug'])]);
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    await ingestOnce(deps);
+    expect(await items(env.project.id)).toMatchObject([
+      { external_id: '1', item_kind: 'prd' },
+      { external_id: '2', item_kind: 'issue' },
+    ]);
+    expect(await bundleOnce(deps, new Date(Date.now() + 1000))).toBe(2);
+    expect((await packagesOf(env.project.id)).map((p) => p.loop_type)).toEqual(['PRD_FEATURE', 'SMALL_TASK']);
   });
 });

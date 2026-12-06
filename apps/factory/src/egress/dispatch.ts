@@ -1,4 +1,9 @@
-import { ClosePrPayloadSchema, MergePrPayloadSchema, OpenPrPayloadSchema } from '@factory/core';
+import {
+  ClosePrPayloadSchema,
+  MergePrPayloadSchema,
+  OpenPrPayloadSchema,
+  UpdatePrPayloadSchema,
+} from '@factory/core';
 import { claimDue, markRetry, markSent, type OutboxRow, setPackagePr } from '../db/outbox.ts';
 import type { WorkerDeps } from '../worker/context.ts';
 import { type GithubClient, githubClient, HttpError, retryDelay } from './github.ts';
@@ -26,6 +31,11 @@ const GITHUB: Record<string, Handler> = {
     if (pr.state === 'closed') return;
     await gh.comment(p.repo, p.pr_number, p.comment);
     await gh.closePr(p.repo, p.pr_number);
+  },
+  /** PR_REMEDIATION pushed onto the author's branch: tell the PR what changed. */
+  async UPDATE_PR(gh, row) {
+    const p = UpdatePrPayloadSchema.parse(row.payload_json);
+    await gh.comment(p.repo, p.pr_number, p.comment);
   },
 };
 
