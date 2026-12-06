@@ -1,5 +1,5 @@
 import { SecurityOutputSchema, securityVerdict } from '@factory/core';
-import { counters, transition } from '../../db/packages.ts';
+import { counters, recordUsage, transition } from '../../db/packages.ts';
 import { finishReview, startReview } from '../../db/reviews.ts';
 import { git } from '../../git/exec.ts';
 import { branchDiff, changedFiles } from '../../git/worktree.ts';
@@ -34,6 +34,7 @@ export const security: Step = async (ctx, pkg) => {
       },
       { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
     );
+    await recordUsage(pool, pkg.id, res.usage);
     checkAborted(signal);
     const art = await writeArtifact(cfg.dataDir, pkg.id, 'security', res.log);
     if (!res.ok) throw new Error(`security review failed: ${res.error}`);

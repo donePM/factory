@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decideMerge } from './automerge.ts';
-import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut } from './budgets.ts';
+import { AttemptCountersSchema, bump, exhaustedBudget, isTimedOut, tokensExhausted } from './budgets.ts';
 import { CoderOutputSchema } from './contracts.ts';
 import { parseCommands, parsePolicy } from './policy.ts';
 import { literalPrefix, packageScope, scopesOverlap } from './scope.ts';
@@ -152,6 +152,13 @@ describe('budgets', () => {
     expect(exhaustedBudget(AttemptCountersSchema.parse({ security: 2 }), budgets)).toBe('security');
     expect(exhaustedBudget(AttemptCountersSchema.parse({ review: 1 }), budgets)).toBeNull();
     expect(exhaustedBudget(AttemptCountersSchema.parse({ review: 2 }), budgets)).toBe('review');
+  });
+
+  it('limits tokens only when max_tokens_per_package is set', () => {
+    expect(tokensExhausted(10_000_000, budgets)).toBe(false);
+    const capped = parsePolicy({ budgets: { max_tokens_per_package: 1000 } }).budgets;
+    expect(tokensExhausted(999, capped)).toBe(false);
+    expect(tokensExhausted(1000, capped)).toBe(true);
   });
 
   it('times out after package_timeout_minutes', () => {

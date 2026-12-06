@@ -10,7 +10,9 @@ import { runGroup } from '../proc.ts';
 import { sandboxEnv } from './env.ts';
 import { codeArchPrompt, coderPrompt, plannerPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
 import type {
+  AgentResult,
   AgentRunner,
+  AgentUsage,
   CoderInput,
   PlannerInput,
   PlannerRunResult,
@@ -62,9 +64,23 @@ const CliResultSchema = z.object({
   result: z.string().optional(),
   session_id: z.string().optional(),
   structured_output: z.unknown().optional(),
+  total_cost_usd: z.number().optional(),
+  usage: z
+    .object({
+      input_tokens: z.number(),
+      output_tokens: z.number(),
+      cache_creation_input_tokens: z.number(),
+    })
+    .partial()
+    .optional(),
 });
 
-export type ParsedCli<T> = { output?: T; sessionId?: string; error?: string };
+export type ParsedCli<T> = { output?: T; sessionId?: string; error?: string; usage?: AgentUsage };
+
+function addUsage(a: AgentUsage | undefined, b: AgentUsage | undefined): AgentUsage | undefined {
+  if (!a || !b) return a ?? b;
+  return { tokens: a.tokens + b.tokens, costUsd: a.costUsd + b.costUsd };
+}
 
 /** Last JSON object in free text, with or without a ```json fence. */
 function jsonFromText(text: string): unknown {
@@ -88,8 +104,17 @@ export function parseCliOutput<T>(stdout: string, schema: z.ZodType<T>): ParsedC
   }
   const cli = CliResultSchema.safeParse(raw);
   if (!cli.success) return { error: 'unexpected claude output shape' };
-  const { is_error, result, session_id, structured_output } = cli.data;
-  const base = session_id ? { sessionId: session_id } : {};
+  const { is_error, result, session_id, structured_output, usage, total_cost_usd } = cli.data;
+  // Cache reads are cheap and grow with every turn; the cost still contains them.
+  const tokens = usage
+    ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+    : undefined;
+  const base = {
+    ...(session_id ? { sessionId: session_id } : {}),
+    ...(tokens !== undefined || total_cost_usd !== undefined
+      ? { usage: { tokens: tokens ?? 0, costUsd: total_cost_usd ?? 0 } }
+      : {}),
+  };
   if (is_error) return { ...base, error: result ?? 'claude reported an error' };
   const parsed = schema.safeParse(structured_output ?? jsonFromText(result ?? ''));
   return parsed.success
@@ -131,7 +156,7 @@ export class ClaudeCodeRunner implements AgentRunner {
     prompt: string,
     kind: { schema: z.ZodType<T>; retry: string; tools: string[] },
     opts: RunOptions,
-  ): Promise<{ ok: true; output: T; log: string } | { ok: false; error: string; log: string }> {
+  ): Promise<AgentResult<T>> {
     const deadline = Date.now() + opts.timeoutMs;
     const extra = [
       '--json-schema',
@@ -142,6 +167,7 @@ export class ClaudeCodeRunner implements AgentRunner {
     const first = await this.#invoke(['-p', prompt, ...extra], opts, deadline);
     let parsed = parseCliOutput(first.stdout, kind.schema);
     let log = first.log;
+    let usage = parsed.usage;
     // One retry for an invalid answer, in the same session so the work is not redone.
     if (!parsed.output && parsed.sessionId && !first.failed) {
       const second = await this.#invoke(
@@ -151,9 +177,11 @@ export class ClaudeCodeRunner implements AgentRunner {
       );
       log += `\n--- retry ---\n${second.log}`;
       parsed = parseCliOutput(second.stdout, kind.schema);
+      usage = addUsage(usage, parsed.usage);
     }
-    if (parsed.output !== undefined) return { ok: true, output: parsed.output, log };
-    return { ok: false, error: first.failed ?? parsed.error ?? 'no output', log };
+    const extraFields = usage ? { log, usage } : { log };
+    if (parsed.output !== undefined) return { ok: true, output: parsed.output, ...extraFields };
+    return { ok: false, error: first.failed ?? parsed.error ?? 'no output', ...extraFields };
   }
 
   async #invoke(args: string[], opts: RunOptions, deadline: number) {

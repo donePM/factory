@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { isTimedOut, isWorkerState, type WorkerState } from '@factory/core';
+import { isTimedOut, isWorkerState, tokensExhausted, type WorkerState } from '@factory/core';
 import { tryAdvisoryLock } from '../db/locks.ts';
 import {
   claimNext,
@@ -80,6 +80,25 @@ export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<bool
           summary: `package ran longer than ${project.policy.budgets.package_timeout_minutes} minutes`,
           patch: {
             escalation_context_json: { budget: 'timeout', counters: counters(pkg), state: pkg.state },
+          },
+        });
+        break;
+      }
+      if (tokensExhausted(pkg.tokens_used, project.policy.budgets)) {
+        await transition(pool, {
+          pkg,
+          to: 'ESCALATED',
+          workerId: cfg.workerId,
+          reasonCode: 'BUDGET_EXHAUSTED',
+          summary: `tokens budget exhausted: ${pkg.tokens_used} >= max_tokens_per_package ${project.policy.budgets.max_tokens_per_package}`,
+          patch: {
+            escalation_context_json: {
+              budget: 'tokens',
+              tokens_used: pkg.tokens_used,
+              cost_usd: pkg.cost_usd,
+              counters: counters(pkg),
+              state: pkg.state,
+            },
           },
         });
         break;

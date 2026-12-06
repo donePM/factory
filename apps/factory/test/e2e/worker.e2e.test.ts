@@ -789,4 +789,21 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await reasons(pool, prd.id)).slice(3, 4)).toEqual(['CLAIMED_FROM_READY']);
     expect(deps.runner.calls.at(-1)?.plan).toContain('Migration B');
   });
+
+  it('28: max_tokens_per_package escalates once the recorded usage reaches the limit', async () => {
+    env = await setupProject(pool, { policy: { budgets: { max_tokens_per_package: 1000 } } });
+    const deps = workerDeps(pool, env.dataDir);
+    deps.runner.usage = { tokens: 600, costUsd: 0.01 };
+    const item = await addItem(pool, env.project, 'Token hungry', fileBlock('src/app.txt', 'two\n'));
+    await drain(deps);
+
+    expect(await stateOf(pool, item.id)).toBe('ESCALATED');
+    expect((await reasons(pool, item.id)).at(-1)).toBe('BUDGET_EXHAUSTED');
+    const p = await getPackage(pool, item.id);
+    expect(p).toMatchObject({ tokens_used: 1200 });
+    expect(p?.cost_usd).toBeCloseTo(0.02);
+    expect(p?.escalation_context_json).toMatchObject({ budget: 'tokens', tokens_used: 1200 });
+    const rows = await listTransitions(pool, item.id);
+    expect(rows.filter((r) => r.tokens_used !== null).map((r) => r.tokens_used)).toEqual([600, 600]);
+  });
 });

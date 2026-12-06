@@ -1,5 +1,5 @@
 import { PlannerOutputSchema, packageScope, subSlices } from '@factory/core';
-import { transition } from '../../db/packages.ts';
+import { recordUsage, transition } from '../../db/packages.ts';
 import { insertSubSlices, packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
 import { removeWorktree } from '../../git/worktree.ts';
@@ -30,6 +30,7 @@ export const planning: Step = async (ctx, pkg) => {
     },
     { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
   );
+  await recordUsage(pool, pkg.id, res.usage);
   checkAborted(signal);
   const art = await writeArtifact(cfg.dataDir, pkg.id, 'plan', res.log);
   if (!res.ok) throw new Error(`planner failed: ${res.error}`);

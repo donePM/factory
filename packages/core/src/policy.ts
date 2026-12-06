@@ -73,6 +73,8 @@ export const PolicySchema = z.object({
       max_review_rejections: z.number().int().positive().default(2),
       max_rebase_attempts: z.number().int().positive().default(2),
       package_timeout_minutes: z.number().int().positive().default(45),
+      /** Hard limit over the package's lifetime (doc 10 §2); unset means no limit. */
+      max_tokens_per_package: z.number().int().positive().optional(),
     })
     .prefault({}),
 });
