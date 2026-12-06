@@ -43,3 +43,24 @@ export async function listSources(db: Db, projectId?: string): Promise<SourceRow
   );
   return rows;
 }
+
+/** UI editor: same checks as addSource; the type of a source never changes. */
+export async function updateSource(
+  db: Db,
+  id: string,
+  s: { config: unknown; ownership: unknown; isEnabled: boolean },
+): Promise<SourceRow> {
+  const { rows: found } = await db.query<SourceRow>('SELECT * FROM project_ingest_sources WHERE id = $1', [
+    id,
+  ]);
+  const current = found[0];
+  if (!current || current.source_type === 'manual') throw new Error('source not found');
+  const config = parseSourceConfig(current.source_type, s.config ?? {});
+  const ownership = OwnershipRulesSchema.parse(s.ownership ?? {});
+  const { rows } = await db.query<SourceRow>(
+    `UPDATE project_ingest_sources SET config_json = $2, ownership_rules_json = $3, is_enabled = $4
+      WHERE id = $1 RETURNING *`,
+    [id, JSON.stringify(config), JSON.stringify(ownership), s.isEnabled],
+  );
+  return rows[0] as SourceRow;
+}

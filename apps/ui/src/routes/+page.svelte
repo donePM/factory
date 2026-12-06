@@ -16,6 +16,22 @@ const age = (d: Date) => {
 };
 </script>
 
+<section class="tiles">
+  {#each data.status as s (s.id)}
+    <article>
+      <h2><a href="/projects/{s.slug}">{s.slug}</a></h2>
+      <dl>
+        <dt><a href="?project={s.slug}">aktiv</a></dt><dd>{s.active}</dd>
+        <dt><a href="?project={s.slug}&state=AWAITING_HUMAN_APPROVAL">wartet</a></dt><dd class:hot={s.waiting > 0}>{s.waiting}</dd>
+        <dt><a href="?project={s.slug}&state=ESCALATED">eskaliert</a></dt><dd class:hot={s.escalated > 0}>{s.escalated}</dd>
+        <dt><a href="/suggestions">Vorschläge</a></dt><dd>{s.suggestions}</dd>
+        <dt>Outbox</dt><dd class:hot={s.outbox_failed > 0} title="offen / fehlgeschlagen">{s.outbox_pending} / {s.outbox_failed}</dd>
+      </dl>
+      {#if !s.active && !s.waiting && !s.escalated}<p class="idle">nichts zu tun</p>{/if}
+    </article>
+  {/each}
+</section>
+
 <p class="filter">
   <Select
     items={[{ value: '', label: 'alle Projekte' }, ...data.projects.map((p) => ({ value: p, label: p }))]}
@@ -45,3 +61,13 @@ const age = (d: Date) => {
     {/each}
   </tbody>
 </table>
+
+<style>
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+  .tiles article { border: 1px solid #8884; border-radius: 0.5rem; padding: 0.75rem 1rem; }
+  .tiles h2 { font-size: 1rem; margin: 0 0 0.5rem; }
+  .tiles dl { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; margin: 0; }
+  .tiles dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+  .tiles dd.hot { color: #c33; font-weight: 600; }
+  .idle { color: #888; margin: 0.5rem 0 0; font-size: 0.85rem; }
+</style>

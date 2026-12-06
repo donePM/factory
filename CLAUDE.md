@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Software Factory (donePM). Verbindliche Doku: `docs/architecture/01–05`; bei Widerspruch gilt die höhere Nummer.
+Software Factory (donePM). Verbindliche Doku: `docs/architecture/01–09`; bei Widerspruch gilt die höhere Nummer.
 
 ## Befehle
 

@@ -53,3 +53,51 @@ export async function listProjects(db: Db): Promise<ProjectRow[]> {
 export function hydrateProject(row: ProjectRow): Project {
   return { ...row, commands: parseCommands(row.commands_json), policy: parsePolicy(row.policy_json) };
 }
+
+/** UI editor: commands and policy are validated like at `project add`, then stored as given. */
+export async function updateProject(
+  db: Db,
+  id: string,
+  p: { commands: unknown; policy: unknown },
+): Promise<ProjectRow> {
+  parseCommands(p.commands);
+  parsePolicy(p.policy);
+  const { rows } = await db.query<ProjectRow>(
+    'UPDATE projects SET commands_json = $2, policy_json = $3, updated_at = now() WHERE id = $1 RETURNING *',
+    [id, JSON.stringify(p.commands ?? {}), JSON.stringify(p.policy ?? {})],
+  );
+  if (!rows[0]) throw new Error('project not found');
+  return rows[0];
+}
+
+export type ProjectStatus = {
+  id: string;
+  slug: string;
+  name: string;
+  active: number;
+  waiting: number;
+  escalated: number;
+  outbox_pending: number;
+  outbox_failed: number;
+  suggestions: number;
+};
+
+/** Cockpit tiles: work in progress, waiting for a human (approval or an open PR), escalations, outbox. */
+export async function projectStatus(db: Db): Promise<ProjectStatus[]> {
+  const { rows } = await db.query<ProjectStatus>(
+    `SELECT p.id, p.slug, p.name,
+            (SELECT count(*)::int FROM execution_packages e WHERE e.project_id = p.id
+               AND e.state NOT IN ('COMPLETED', 'CANCELLED', 'ESCALATED', 'AWAITING_HUMAN_APPROVAL')) AS active,
+            (SELECT count(*)::int FROM execution_packages e WHERE e.project_id = p.id
+               AND e.state = 'AWAITING_HUMAN_APPROVAL') AS waiting,
+            (SELECT count(*)::int FROM execution_packages e WHERE e.project_id = p.id
+               AND e.state = 'ESCALATED') AS escalated,
+            (SELECT count(*)::int FROM egress_outbox o WHERE o.project_id = p.id
+               AND o.status IN ('PENDING', 'PROCESSING')) AS outbox_pending,
+            (SELECT count(*)::int FROM egress_outbox o WHERE o.project_id = p.id AND o.status = 'FAILED') AS outbox_failed,
+            (SELECT count(*)::int FROM grouping_suggestions g WHERE g.project_id = p.id
+               AND g.status = 'PENDING') AS suggestions
+       FROM projects p ORDER BY p.slug`,
+  );
+  return rows;
+}

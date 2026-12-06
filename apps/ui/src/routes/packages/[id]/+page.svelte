@@ -19,6 +19,7 @@ onMount(() => {
   return () => clearInterval(t);
 });
 
+const SPLIT_EXAMPLE = 'Erster Teil\nfiles: src/a.ts\nWas zu tun ist\n---\nZweiter Teil\n…';
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
 </script>
@@ -78,6 +79,39 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
   </section>
 {/if}
 
+{#if pkg.state === 'ESCALATED'}
+  <h2>Workbench</h2>
+  <Collapsible>
+    <CollapsibleTrigger>Plan anpassen (Rescope)</CollapsibleTrigger>
+    <CollapsiblePanel>
+      <form method="POST" action="?/rescope" use:enhance class="stack">
+        <textarea name="plan" rows="12" aria-label="Neuer Plan" required>{pkg.execution_plan_markdown ?? ''}</textarea>
+        <Button type="submit">Mit diesem Plan nach READY</Button>
+      </form>
+    </CollapsiblePanel>
+  </Collapsible>
+  <Collapsible>
+    <CollapsibleTrigger>Aufteilen (Split)</CollapsibleTrigger>
+    <CollapsiblePanel>
+      <form method="POST" action="?/split" use:enhance class="stack">
+        <p>Blöcke mit <code>---</code> trennen. Erste Zeile ist der Titel, optional eine Zeile <code>files: a, b</code>.</p>
+        <textarea name="slices" rows="10" aria-label="Teilpakete" required placeholder={SPLIT_EXAMPLE}></textarea>
+        <Button type="submit">Aufteilen, dieses Paket abbrechen</Button>
+      </form>
+    </CollapsiblePanel>
+  </Collapsible>
+  {#if pkg.branch_name}
+    <Collapsible>
+      <CollapsibleTrigger>Manuell fixen</CollapsibleTrigger>
+      <CollapsiblePanel>
+        <p>Fix auf den Branch pushen, dann übernehmen. Der Worker verifiziert und integriert den gepushten Stand.</p>
+        <pre>git fetch origin {pkg.branch_name} && git switch {pkg.branch_name}</pre>
+        <form method="POST" action="?/resume" use:enhance><Button type="submit">Fix übernehmen</Button></form>
+      </CollapsiblePanel>
+    </Collapsible>
+  {/if}
+{/if}
+
 {#if escalation && (pkg.state === 'ESCALATED' || pkg.state === 'FAILED')}
   <h2>Eskalation</h2>
   {#if escalation.last?.log_path}<p><a href={artifact(escalation.last.log_path)}>Volles Log</a></p>{/if}
@@ -100,13 +134,19 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
 {/if}
 
 {#if data.reviews.length}
-  <h2>Security-Reviews</h2>
+  <h2>Reviews</h2>
   <table>
-    <thead><tr><th>Runde</th><th>Status</th><th>Findings</th></tr></thead>
+    <thead><tr><th>Runde</th><th>Reviewer</th><th>Status</th><th>Findings</th></tr></thead>
     <tbody>
       {#each data.reviews as r (r.id)}
+        {@const a = r.artifacts_json as { log_path?: string; a11y_path?: string }}
         <tr>
           <td>{r.review_round}</td>
+          <td>
+            {r.reviewer_type}
+            {#if a?.log_path}<br /><a href={artifact(a.log_path)}>Log</a>{/if}
+            {#if a?.a11y_path}<br /><a href={artifact(a.a11y_path)}>a11y-Report</a>{/if}
+          </td>
           <td>{r.status}</td>
           <td>{#if r.findings_json.length}<pre>{json(r.findings_json)}</pre>{:else}–{/if}</td>
         </tr>
@@ -143,4 +183,6 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
   .actions { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
   .actions form { display: flex; gap: 0.5rem; align-items: center; }
   .error { color: #a00; }
+  .stack { display: flex; flex-direction: column; gap: 0.5rem; max-width: 48rem; }
+  textarea { font: 0.85rem ui-monospace, monospace; }
 </style>

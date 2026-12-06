@@ -4,15 +4,17 @@ import {
   cancelPackage,
   diffStat,
   findPackage,
-  HumanActionError,
-  IllegalTransitionError,
   listReviews,
   listTransitions,
   RESET_TARGETS,
+  rescopePackage,
   resetPackage,
+  resumeAfterFix,
   retryPackage,
+  splitPackage,
 } from '@factory/app/api';
 import { error, fail } from '@sveltejs/kit';
+import { act } from '#lib/server/act.ts';
 import { actor, db } from '#lib/server/db.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -31,17 +33,6 @@ export const load: PageServerLoad = async ({ params }) => {
   };
 };
 
-/** Runs a human action and turns refusals into a form error instead of a 500. */
-async function act(fn: () => Promise<unknown>) {
-  try {
-    await fn();
-  } catch (e) {
-    if (e instanceof HumanActionError || e instanceof IllegalTransitionError)
-      return fail(400, { error: e.message });
-    throw e;
-  }
-}
-
 const note = (f: FormData) => String(f.get('note') ?? '').trim() || undefined;
 
 export const actions: Actions = {
@@ -57,4 +48,13 @@ export const actions: Actions = {
     return act(() => resetPackage(db(), params.id, actor(locals), to, note(f)));
   },
   abort: ({ params, locals }) => act(() => cancelPackage(db(), params.id, actor(locals))),
+  rescope: async ({ params, request, locals }) => {
+    const f = await request.formData();
+    return act(() => rescopePackage(db(), params.id, actor(locals), String(f.get('plan') ?? '')));
+  },
+  split: async ({ params, request, locals }) => {
+    const f = await request.formData();
+    return act(() => splitPackage(db(), params.id, actor(locals), String(f.get('slices') ?? '')));
+  },
+  resume: ({ params, locals }) => act(() => resumeAfterFix(db(), params.id, actor(locals))),
 };
