@@ -73,8 +73,10 @@ docker compose --profile ui up -d --build factory-ui
 
 Dann http://127.0.0.1:8080 öffnen: alle Pakete mit State und Zählern, pro Paket die Transition-Historie,
 Security-Reviews, `git diff --stat`, Eskalationsdetails mit Log und die Buttons Approve, Retry, Reset und
-Abort. Die UI hat keinen Login und hängt nur an `127.0.0.1`; wer einen anderen Port nimmt, muss `ORIGIN`
-im Compose mitändern, sonst lehnt sie Formulare mit 403 ab.
+Abort. Die UI hängt nur an `127.0.0.1`; wer einen anderen Port nimmt, muss `ORIGIN` im Compose
+mitändern, sonst lehnt sie Formulare mit 403 ab. Ohne GitHub App hat sie keinen Login; mit App (siehe
+[GitHub App](#github-app-empfohlen)) melden sich nur die Logins aus `FACTORY_UI_ALLOWED_USERS` an, und
+Aktionen erscheinen als `github:<login>` in der Historie.
 
 ### Smoke-Test mit echtem Claude
 
@@ -113,6 +115,39 @@ in der `.env` des Workers, nie in der Source-Konfiguration, und erreichen nie de
 | ----------------------------------------------- | --------------------------------------------------------------------- |
 | `GITHUB_TOKEN`                                  | Issues, PRs und Check-Runs lesen, PRs öffnen, kommentieren, schließen |
 | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud (`https://you.atlassian.net`), alle drei oder keine        |
+
+Für GitHub entweder die [GitHub App](#github-app-empfohlen) (Vorrang, Token pro Repo, auch Login für
+die UI) oder ein `GITHUB_TOKEN` (unten).
+
+#### GitHub App (empfohlen)
+
+1. `<owner>` ersetzen und die URL öffnen (für eine Organisation statt `settings/apps/new`
+   `organizations/<owner>/settings/apps/new`). GitHub belegt das Formular vor; der Name muss auf
+   GitHub eindeutig sein:
+   `https://github.com/settings/apps/new?name=factory-<owner>&url=http://127.0.0.1:8080&callback_urls[]=http://127.0.0.1:8080/auth/callback&public=false&webhook_active=false&contents=write&pull_requests=write&issues=read&checks=read`
+2. **Create GitHub App**. Auf der App-Seite die **App ID** notieren, unter **Private keys** einen
+   Schlüssel erzeugen (Download `.pem`) und unter **Client secrets** ein Secret erzeugen.
+3. **Install App** und nur die Projekt-Repos wählen.
+4. In die `.env` eintragen (nie in Git, Chat oder `--config`):
+
+   | Variable                      | Wert                                                              |
+   | ----------------------------- | ----------------------------------------------------------------- |
+   | `GITHUB_APP_ID`               | App ID                                                            |
+   | `GITHUB_APP_PRIVATE_KEY_PATH` | absoluter Pfad zur `.pem` auf dem Host, z. B. außerhalb des Repos |
+   | `GITHUB_APP_CLIENT_ID`        | Client ID (nur für den UI-Login)                                  |
+   | `GITHUB_APP_CLIENT_SECRET`    | Client Secret                                                     |
+   | `FACTORY_SESSION_SECRET`      | zufällig, mindestens 32 Zeichen: `openssl rand -base64 32`        |
+   | `FACTORY_UI_ALLOWED_USERS`    | GitHub-Logins, Komma-getrennt, z. B. `octocat,hubot`              |
+
+5. `docker compose up -d factory-worker` und `docker compose --profile ui up -d factory-ui`. Compose
+   bindet die `.pem` read-only nach `/run/secrets/github-app.pem` in den Worker.
+
+Der Worker holt pro Repo ein Installation-Token (1 h, nur dieses Repo) und nutzt es für API und
+`git push` über https. Ein gesetztes `GITHUB_TOKEN` wird dann ignoriert. Wer die UI unter einer anderen
+Adresse betreibt, trägt die Callback-URL `<origin>/auth/callback` in den App-Einstellungen nach.
+Entscheidungen und Grenzen: [Dokument 08](docs/architecture/08-github-app-decisions.md).
+
+#### Persönliches Token
 
 **GitHub-Token anlegen** (Fine-grained, GitHub belegt das Formular über URL-Parameter vor):
 
