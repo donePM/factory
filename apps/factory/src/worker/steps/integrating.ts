@@ -11,7 +11,7 @@ import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
-import { openWorkspace, withWorktreeLock } from '../workspace.ts';
+import { openWorkspace, remoteGit, withWorktreeLock } from '../workspace.ts';
 import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
@@ -71,7 +71,7 @@ export const integrating: Step = async (ctx, pkg) => {
     }
   }
   if (pkg.loop_type === 'PR_REMEDIATION') return remediate(ctx, pkg, { bare, wt, branch, before, head });
-  await pushBranch(wt, branch, { signal });
+  await pushBranch(wt, branch, await remoteGit(ctx));
 
   const stat = await diffStat(wt, target);
   const decision = decideMerge({
@@ -137,7 +137,7 @@ export const integrating: Step = async (ctx, pkg) => {
     return null;
   }
 
-  const push = await ffPush(wt, target, { signal });
+  const push = await ffPush(wt, target, await remoteGit(ctx));
   if (!push.ok) {
     // Someone pushed to the target since our fetch (decision 14): one free retry, then it counts as a rebase.
     const previous = (await listTransitions(pool, pkg.id)).at(-1);
@@ -231,7 +231,7 @@ async function remediate(
   pkg: Parameters<Step>[1],
   w: { bare: string; wt: string; branch: string; before: string | null; head: string | null },
 ): Promise<null> {
-  const { cfg, pool, project, signal } = ctx;
+  const { cfg, pool, project } = ctx;
   const remote = `refs/remotes/origin/${w.branch}`;
   const below = w.before
     ? (await git(w.wt, ['merge-base', '--is-ancestor', remote, w.before], { allowFail: true })).exitCode === 0
@@ -249,7 +249,7 @@ async function remediate(
     });
     return null;
   }
-  await pushBranch(w.wt, w.branch, { signal });
+  await pushBranch(w.wt, w.branch, await remoteGit(ctx));
   const repo = ctx.github ? (ctx.github.repoOf ?? parseGithubRepo)(project.repo_url) : null;
   if (repo && pkg.pr_number && w.head) {
     await enqueue(pool, {

@@ -72,6 +72,7 @@ export function workerDeps(
       agentTimeoutSeconds: 30,
       waitSeconds: 0.1,
       githubToken: undefined,
+      githubApp: undefined,
       jira: undefined,
       ingestSeconds: 60,
       ...over,

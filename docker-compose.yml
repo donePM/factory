@@ -29,6 +29,11 @@ services:
       # CSRF: form POSTs must come from this origin. Change both when you change the port.
       ORIGIN: http://127.0.0.1:8080
       FACTORY_UI_ACTOR: ${FACTORY_UI_ACTOR:-local}
+      # Login through the GitHub App; without a client id the UI has no login.
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      FACTORY_SESSION_SECRET: ${FACTORY_SESSION_SECRET:-}
+      FACTORY_UI_ALLOWED_USERS: ${FACTORY_UI_ALLOWED_USERS:-}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -58,6 +63,9 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      # Container path, set only when the host path is set (mounted below).
+      GITHUB_APP_PRIVATE_KEY_PATH: ${GITHUB_APP_PRIVATE_KEY_PATH:+/run/secrets/github-app.pem}
       JIRA_BASE_URL: ${JIRA_BASE_URL:-}
       JIRA_EMAIL: ${JIRA_EMAIL:-}
       JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
@@ -65,6 +73,7 @@ services:
     volumes:
       - ${FACTORY_DATA_DIR}:${FACTORY_DATA_DIR}
       - ${HOST_LOCAL_REMOTES_DIR:-./.local-remotes}:/remotes
+      - ${GITHUB_APP_PRIVATE_KEY_PATH:-/dev/null}:/run/secrets/github-app.pem:ro
     depends_on:
       postgres:
         condition: service_healthy

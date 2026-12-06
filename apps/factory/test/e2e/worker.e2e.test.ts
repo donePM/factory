@@ -446,6 +446,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
   });
 
   it('16: opens the PR through the outbox with rate-limit backoff, holds the PR limit, reports the merge', async () => {
+    // GitHub App mode: the token comes per repo from a function (installation token).
+    const appToken = async (repo: string) => `inst-${repo}`;
     env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
     const calls: { req: string; auth: string | null; body: string }[] = [];
     let posts = 0;
@@ -472,7 +474,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     };
     const deps = {
       ...workerDeps(pool, env.dataDir),
-      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+      github: { token: appToken, fetch: stub, repoOf: () => 'o/r' },
     };
     const outbox = async (pkgId: string, action: string) =>
       (await listOutbox(pool)).find((r) => r.package_id === pkgId && r.action_type === action);
@@ -534,7 +536,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await outbox(first.id, 'MERGE_PR'))?.status).toBe('SENT');
     expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
     expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
-    expect(calls.every((c) => c.auth === 'Bearer t')).toBe(true);
+    expect(calls.every((c) => c.auth === 'Bearer inst-o/r')).toBe(true);
   });
 
   it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {

@@ -1,9 +1,12 @@
 import type { OpenPrPayload } from '@factory/core';
 import { z } from 'zod';
 
-/** GitHub access of the worker. The token comes from the worker env only and never reaches a subprocess. */
+/**
+ * GitHub access of the worker; credentials come from the worker env only and never reach a subprocess.
+ * token: a PAT, or the GitHub App's installation token for the repo of each call (doc 08).
+ */
 export type GithubDeps = {
-  token: string;
+  token: string | ((repo: string) => Promise<string>);
   fetch?: typeof fetch;
   apiUrl?: string;
   /** Maps a project's repo_url to owner/name; tests map file:// remotes. Default: parseGithubRepo. */
@@ -66,11 +69,18 @@ export function githubClient(deps: GithubDeps) {
   const api = deps.apiUrl ?? 'https://api.github.com';
   const doFetch = deps.fetch ?? fetch;
 
+  const tokenFor = async (path: string): Promise<string> => {
+    if (typeof deps.token === 'string') return deps.token;
+    const repo = /^\/repos\/([\w.-]+\/[\w.-]+)\//.exec(path)?.[1];
+    if (!repo) throw new Error(`no repo in ${path} for an installation token`);
+    return deps.token(repo);
+  };
+
   const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
     const res = await doFetch(`${api}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${deps.token}`,
+        authorization: `Bearer ${await tokenFor(path)}`,
         accept: 'application/vnd.github+json',
         'x-github-api-version': '2022-11-28',
         'user-agent': 'donepm-factory',
