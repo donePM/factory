@@ -12,14 +12,27 @@ Postgres ist die einzige Quelle der Wahrheit (Leases, State Machine, Audit-Log i
 - Entscheidungen in Slice 1: [`docs/architecture/04-slice-1-decisions.md`](docs/architecture/04-slice-1-decisions.md)
 - Entscheidungen in Slice 2: [`docs/architecture/05-slice-2-decisions.md`](docs/architecture/05-slice-2-decisions.md)
 - Entscheidungen in Slice 3: [`docs/architecture/06-slice-3-decisions.md`](docs/architecture/06-slice-3-decisions.md)
+- Entscheidungen in Slice 4: [`docs/architecture/07-slice-4-decisions.md`](docs/architecture/07-slice-4-decisions.md)
+- Roadmap Slice 4–6: [`docs/architecture/04-roadmap-slices-4-to-6.md`](docs/architecture/04-roadmap-slices-4-to-6.md)
 
-## Stand: Slice 3
+## Stand: Slice 4
 
-CLI, Worker und lokale Web-UI für `SMALL_TASK`- und `DEPENDABOT_BATCH`-Pakete: `READY → IMPLEMENTING →
+CLI, Worker und lokale Web-UI für `SMALL_TASK`-, `PRD_FEATURE`-, `PR_REMEDIATION`- und
+`DEPENDABOT_BATCH`-Pakete: `READY → IMPLEMENTING →
 VERIFYING_LOCAL → SECURITY_REVIEW → REVIEWING → AWAITING_INTEGRATION → INTEGRATING → COMPLETED`, mit
 Re-Loops bei Verify-Fehlern, Security- und Review-Findings und Rebase-Konflikten, Budgets,
 PR-Size-Guardrails, Eskalation, Reset und menschlicher Freigabe. Tickets kommen per Hand, aus GitHub
-(Issues, Dependabot-PRs) oder aus Jira. Pakete ohne Auto-Merge bekommen einen GitHub-PR.
+(Issues, PRs) oder aus Jira. Pakete ohne Auto-Merge bekommen einen GitHub-PR.
+
+Neu in Slice 4:
+
+- PRDs (`item add --kind prd` oder Label `prd`) werden erst geplant und bei mehr als `max_files` Dateien
+  in Teilpakete zerlegt, die nacheinander laufen.
+- PRs mit dem Label `factory:fix` repariert die Factory auf ihrem eigenen Branch (rote Checks, Konflikte)
+  und kommentiert den PR. Sie merged ihn nicht.
+- Dependabot-PRs werden pro PR nach dem Cool-Down gebündelt (`bundle_by`), die Einzel-PRs danach
+  geschlossen.
+- Neue Pakete warten, solange `max_open_factory_prs` erreicht ist.
 
 ## Quickstart (Docker)
 
@@ -77,37 +90,38 @@ Claude: der Fake-Runner schreibt Dateien aus Blöcken der Form ` ```file:pfad ` 
 
 ## Bedienung
 
-| Befehl                               | Zweck                                                                                    |
-| ------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `factory migrate`                    | Migrationen anwenden (idempotent)                                                        |
-| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy]`)                  |
-| `factory item add`                   | Ticket und Paket anlegen (`--project --title --body/--body-file [--scope --depends-on]`) |
-| `factory package list` / `show <id>` | Pakete und ihren Verlauf ansehen (ID-Präfix genügt)                                      |
-| `factory approve <id>`               | Freigabe aus `AWAITING_HUMAN_APPROVAL`                                                   |
-| `factory retry <id> [--note]`        | eskaliertes Paket neu anstoßen, optional mit Hinweis an den Coder                        |
-| `factory reset <id> --to <state>`    | `ready` (frischer Branch) oder `implementing` (Branch behalten), optional `--note`       |
-| `factory cancel <id>`                | Paket abbrechen                                                                          |
-| `factory source add` / `list`        | Ingest-Source anlegen (`--project --type [--config --ownership]`) und ansehen            |
-| `factory outbox list [--status]`     | Egress-Events (PR öffnen, PR mergen) und ihren Zustand ansehen                           |
-| `factory worker`                     | Worker-Loop (SIGTERM gibt die Lease sauber zurück)                                       |
+| Befehl                               | Zweck                                                                                                     |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `factory migrate`                    | Migrationen anwenden (idempotent)                                                                         |
+| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy]`)                                   |
+| `factory item add`                   | Ticket und Paket anlegen (`--project --title --body/--body-file [--scope --depends-on --kind task\|prd]`) |
+| `factory package list` / `show <id>` | Pakete und ihren Verlauf ansehen (ID-Präfix genügt)                                                       |
+| `factory approve <id>`               | Freigabe aus `AWAITING_HUMAN_APPROVAL`                                                                    |
+| `factory retry <id> [--note]`        | eskaliertes Paket neu anstoßen, optional mit Hinweis an den Coder                                         |
+| `factory reset <id> --to <state>`    | `ready` (frischer Branch) oder `implementing` (Branch behalten), optional `--note`                        |
+| `factory cancel <id>`                | Paket abbrechen                                                                                           |
+| `factory source add` / `list`        | Ingest-Source anlegen (`--project --type [--config --ownership]`) und ansehen                             |
+| `factory outbox list [--status]`     | Egress-Events (`OPEN_PR`, `MERGE_PR`, `CLOSE_PR`, `UPDATE_PR`) und ihren Zustand ansehen                  |
+| `factory worker`                     | Worker-Loop (SIGTERM gibt die Lease sauber zurück)                                                        |
 
 ### Tickets aus GitHub und Jira
 
 Der Worker pollt alle `INGEST_INTERVAL_SECONDS` (Standard 60) jede aktive Source. Credentials stehen nur
 in der `.env` des Workers, nie in der Source-Konfiguration, und erreichen nie den Agenten:
 
-| Variable                                        | Wofür                                                          |
-| ----------------------------------------------- | -------------------------------------------------------------- |
-| `GITHUB_TOKEN`                                  | Issues und Dependabot-PRs lesen, PRs öffnen und kommentieren   |
-| `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud (`https://you.atlassian.net`), alle drei oder keine |
+| Variable                                        | Wofür                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------- |
+| `GITHUB_TOKEN`                                  | Issues, PRs und Check-Runs lesen, PRs öffnen, kommentieren, schließen |
+| `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira Cloud (`https://you.atlassian.net`), alle drei oder keine        |
 
 **GitHub-Token anlegen** (Fine-grained, GitHub belegt das Formular über URL-Parameter vor):
 
 1. `<owner>` durch den User oder die Organisation des Repos ersetzen und die URL öffnen:
-   `https://github.com/settings/personal-access-tokens/new?name=factory-worker&target_name=<owner>&expires_in=90&contents=write&pull_requests=write&issues=read`
+   `https://github.com/settings/personal-access-tokens/new?name=factory-worker&target_name=<owner>&expires_in=90&contents=write&pull_requests=write&issues=read&checks=read`
 2. Unter **Repository access** von Hand **Only select repositories** und das Projekt-Repo wählen
    (dafür gibt es keinen Parameter). Vorbelegt sind Contents und Pull requests _Read and write_,
-   Issues _Read-only_; Metadata _Read-only_ setzt GitHub selbst.
+   Issues und Checks _Read-only_; Metadata _Read-only_ setzt GitHub selbst. Checks braucht nur
+   `PR_REMEDIATION` (rote Check-Runs lesen). Commit statuses liest die Factory nicht.
 3. **Generate token**, den Token sofort kopieren (er wird nur einmal angezeigt) und als `GITHUB_TOKEN=`
    in die `.env` eintragen, nie in Git, Chat oder `--config`.
 4. Worker neu starten: `docker compose up -d factory-worker`.
@@ -119,14 +133,21 @@ antwortet GitHub mit 403/404.
 # Issues des Projekt-Repos, nur die von octocat, ohne Label wontfix
 factory source add --project demo --type github_issues \
   --ownership '{"allowed_assignees":["octocat"],"excluded_labels":["wontfix"]}'
-# Dependabot-PRs, gebündelt nach Ökosystem nach dem Cool-Down (Policy dependencies.cooldown_hours)
+# PRs: Dependabot-PRs (gebündelt nach Cool-Down und bundle_by) und PRs mit Label factory:fix
 factory source add --project demo --type github_prs
 # Jira-Projekt KEY, optional mit eigener JQL-Bedingung
 factory source add --project demo --type jira --config '{"project_key":"KEY"}'
 factory source list --project demo
 ```
 
-Neue Tickets werden nach `bundling.debounce_seconds` ohne Änderung zu Paketen. Ein echter Lauf gegen
+Neue Tickets werden nach `bundling.debounce_seconds` ohne Änderung zu Paketen. Tickets mit dem Label
+`prd` werden zu `PRD_FEATURE`-Paketen.
+
+**PR reparieren lassen:** Am PR das Label `factory:fix` setzen. Die Factory nimmt nur PRs aus demselben
+Repo (keine Forks), keine Drafts und keine eigenen `factory/`-Branches. Sie rebaset den Branch auf den
+Ziel-Branch, behebt die roten Checks und pusht mit `--force-with-lease`. Danach kommentiert sie den PR.
+Danach braucht der Autor `git pull --rebase`. Pusht der Autor, während die Factory arbeitet, eskaliert
+das Paket mit `PR_HEAD_MOVED`, statt seine Commits zu überschreiben. Ein echter Lauf gegen
 GitHub oder Jira ist in den Tests nicht abgedeckt: Erst einen Poll im Log (`ingest`) und
 `factory package list` prüfen, bevor der Worker dauerhaft läuft.
 
