@@ -45,16 +45,16 @@ async function act(fn: () => Promise<unknown>) {
 const note = (f: FormData) => String(f.get('note') ?? '').trim() || undefined;
 
 export const actions: Actions = {
-  approve: ({ params }) => act(() => approvePackage(db(), params.id, actor())),
-  retry: async ({ params, request }) => {
+  approve: ({ params, locals }) => act(() => approvePackage(db(), params.id, actor(locals))),
+  retry: async ({ params, request, locals }) => {
     const f = await request.formData();
-    return act(() => retryPackage(db(), params.id, actor(), note(f)));
+    return act(() => retryPackage(db(), params.id, actor(locals), note(f)));
   },
-  reset: async ({ params, request }) => {
+  reset: async ({ params, request, locals }) => {
     const f = await request.formData();
     const to = RESET_TARGETS.find((t) => t === f.get('to'));
     if (!to) return fail(400, { error: 'choose READY or IMPLEMENTING' });
-    return act(() => resetPackage(db(), params.id, actor(), to, note(f)));
+    return act(() => resetPackage(db(), params.id, actor(locals), to, note(f)));
   },
-  abort: ({ params }) => act(() => cancelPackage(db(), params.id, actor())),
+  abort: ({ params, locals }) => act(() => cancelPackage(db(), params.id, actor(locals))),
 };
