@@ -7,6 +7,8 @@ import {
 import { onMount } from 'svelte';
 import { ago, clock, type Key, reason, step, t } from '#lib/i18n.svelte.ts';
 import { back } from '#lib/nav.svelte.ts';
+import { saved } from '#lib/saved.ts';
+import { enhance } from '$app/forms';
 import { goto, invalidateAll } from '$app/navigation';
 import { page } from '$app/state';
 
@@ -84,7 +86,15 @@ const status = (p: { active: boolean; stage: string }) =>
     </SegmentedControl>
     {#if data.filter.project}<a class="settings" href="/projects/{data.filter.project}">{t('home.settings')} →</a>{/if}
     {#if data.hidden.length}
-      <small class="hidden">{t('home.hidden')} {#each data.hidden as h, i (h)}{i ? ', ' : ''}<a href="/projects/{h}">{h}</a>{/each}</small>
+      <small class="hidden">{t('home.hidden')}
+        {#each data.hidden as h (h)}
+          <form method="POST" action="/projects/{h}?/visibility" use:enhance={saved(() => t('toast.shown'))}>
+            <input type="hidden" name="active" value="true" />
+            <a href="/projects/{h}">{h}</a>
+            <button type="submit" class="unhide">{t('home.unhide')}</button>
+          </form>
+        {/each}
+      </small>
     {/if}
   </span>
   <SegmentedControl aria-label="View" value={data.filter.view} onValueChange={(v) => go({ view: v ?? 'flow' })}>
@@ -233,7 +243,10 @@ const status = (p: { active: boolean; stage: string }) =>
 </div>
 
 <style>
-  .hidden { color: var(--muted); }
+  .hidden { color: var(--muted); display: inline-flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .hidden form { display: inline-flex; gap: 0.3rem; align-items: center; }
+  .unhide { border: 1px solid var(--line2); border-radius: 999px; background: none; padding: 0.1rem 0.55rem; font: inherit; color: inherit; cursor: pointer; }
+  .unhide:hover { color: var(--blue); border-color: var(--blue); }
   h2 { font-size: 1.15rem; margin: 0 0 0.8rem; }
   h3 { font-size: 1rem; margin: 0; }
   .kpis { list-style: none; padding: 0; margin: 0.5rem 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; }
