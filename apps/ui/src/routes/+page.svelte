@@ -1,7 +1,14 @@
 <script lang="ts">
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/svelte/segmented-control';
 import { onMount } from 'svelte';
 import { ago, clock, type Key, reason, step, t } from '#lib/i18n.svelte.ts';
-import { invalidateAll } from '$app/navigation';
+import { back } from '#lib/nav.svelte.ts';
+import { goto, invalidateAll } from '$app/navigation';
+import { page } from '$app/state';
 
 let { data } = $props();
 
@@ -14,7 +21,12 @@ const label = (k: string) => t(`stage.${k}` as Key);
 const hint = (k: string) => t(`stage.${k}.hint` as Key);
 const kind = $derived(Object.fromEntries(data.flow.map((f) => [f.key, f.kind])));
 const track = $derived([...data.main, 'done']);
-const needs = $derived(data.kpi.waiting);
+const ALL = '*';
+$effect(() => {
+  back.home = page.url.pathname + page.url.search;
+});
+// Filters stay where they are: no scroll to the top, focus kept.
+const go = (over: Partial<typeof data.filter>) => goto(href(over), { reset: false });
 
 const href = (over: Partial<typeof data.filter>) => {
   const q = new URLSearchParams(Object.entries({ ...data.filter, ...over }).filter(([, v]) => v));
@@ -50,9 +62,6 @@ const status = (p: { active: boolean; stage: string }) =>
   </a>
 {/snippet}
 
-<h1>{needs === 0 ? t('home.needs.0') : needs === 1 ? t('home.needs.1') : t('home.needs.n', { n: needs })}</h1>
-<p class="intro">{t('home.intro')}</p>
-
 <ul class="kpis">
   <li class="blue"><b>{data.kpi.running}</b> {t('kpi.running')}</li>
   <li class:amber={data.kpi.waiting > 0}><b>{data.kpi.waiting}</b> {t('kpi.waiting')}</li>
@@ -62,16 +71,24 @@ const status = (p: { active: boolean; stage: string }) =>
 
 <nav class="bar" aria-label="Filter">
   <span class="chips">
-    <a class:on={!data.filter.project} href={href({ project: '' })}>{t('home.allProjects')}</a>
-    {#each data.projects as p (p.slug)}
-      <a class:on={data.filter.project === p.slug} href={href({ project: p.slug })}>{p.slug}{p.open ? ` · ${p.open}` : ''}</a>
-    {/each}
+    <SegmentedControl
+      aria-label={t('home.allProjects')}
+      value={data.filter.project || ALL}
+      onValueChange={(v) => go({ project: v === ALL ? '' : (v ?? '') })}
+    >
+      <SegmentedControlIndicator />
+      <SegmentedControlItem value={ALL}>{t('home.allProjects')}</SegmentedControlItem>
+      {#each data.projects as p (p.slug)}
+        <SegmentedControlItem value={p.slug}>{p.slug}{p.open ? ` · ${p.open}` : ''}</SegmentedControlItem>
+      {/each}
+    </SegmentedControl>
     {#if data.filter.project}<a class="settings" href="/projects/{data.filter.project}">{t('home.settings')} →</a>{/if}
   </span>
-  <span class="seg" role="group" aria-label="View">
-    <a aria-current={data.filter.view === 'flow' ? 'true' : undefined} href={href({ view: 'flow' })}>{t('view.flow')}</a>
-    <a aria-current={data.filter.view === 'track' ? 'true' : undefined} href={href({ view: 'track' })}>{t('view.track')}</a>
-  </span>
+  <SegmentedControl aria-label="View" value={data.filter.view} onValueChange={(v) => go({ view: v ?? 'flow' })}>
+    <SegmentedControlIndicator />
+    <SegmentedControlItem value="flow">{t('view.flow')}</SegmentedControlItem>
+    <SegmentedControlItem value="track">{t('view.track')}</SegmentedControlItem>
+  </SegmentedControl>
 </nav>
 
 <div class="cols">
@@ -80,7 +97,7 @@ const status = (p: { active: boolean; stage: string }) =>
       <section class="panel" aria-labelledby="flow-h">
         <div class="head"><h2 id="flow-h">{t('flow.title')}</h2><span>{t('flow.click')}</span></div>
         <div class="scroll">
-          <div class="diagram">
+          <div class="diagram" data-sveltekit-reset="false">
             {#each data.main as k, i (k)}{@render station(k, `${i + 1} · `, i + 1, 'main')}{/each}
             {@render station('done', '✓ ', data.main.length + 1, 'main end done')}
 
@@ -107,7 +124,7 @@ const status = (p: { active: boolean; stage: string }) =>
 
       <h2 class="list-h">
         {data.filter.stage ? label(data.filter.stage) : t('list.inProgress')}
-        {#if data.filter.stage}<a href={href({ stage: '' })}>{t('list.showAll')}</a>{/if}
+        {#if data.filter.stage}<a href={href({ stage: '' })} data-sveltekit-reset="false">{t('list.showAll')}</a>{/if}
       </h2>
       <ul class="tasks">
         {#each data.packages as p (p.id)}
@@ -213,11 +230,9 @@ const status = (p: { active: boolean; stage: string }) =>
 </div>
 
 <style>
-  h1 { font-size: 2rem; margin: 0 0 0.4rem; }
   h2 { font-size: 1.15rem; margin: 0 0 0.8rem; }
   h3 { font-size: 1rem; margin: 0; }
-  .intro { color: var(--muted); max-width: 46rem; margin: 0 0 1.5rem; }
-  .kpis { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; }
+  .kpis { list-style: none; padding: 0; margin: 0.5rem 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; }
   .kpis li { background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; padding: 0.9rem 1rem; color: var(--muted); font-size: 0.9rem; }
   .kpis b { display: block; font: 700 1.9rem 'Space Grotesk', Inter, sans-serif; color: var(--text); }
   .kpis .blue b { color: var(--blue-text); }
@@ -227,12 +242,7 @@ const status = (p: { active: boolean; stage: string }) =>
 
   .bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.8rem; margin-bottom: 1.2rem; }
   .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
-  .chips a { padding: 0.3rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); text-decoration: none; font-size: 0.9rem; }
-  .chips a.on { background: var(--blue-tint); border-color: var(--blue); color: var(--blue-text); }
-  .chips a.settings { border: 0; }
-  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
-  .seg a { padding: 0.3rem 0.9rem; border-radius: 7px; color: var(--muted); text-decoration: none; font-size: 0.9rem; }
-  .seg a[aria-current] { background: var(--surface); color: var(--text); }
+  .settings { color: var(--muted); font-size: 0.9rem; }
 
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 1.5rem; align-items: start; }
   @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }

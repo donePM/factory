@@ -1,9 +1,14 @@
 <script lang="ts">
 import { Button } from '@ui-sdk/svelte/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
+import { Field, FieldLabel } from '@ui-sdk/svelte/field';
+import { Input } from '@ui-sdk/svelte/input';
+import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
 import { Select, SelectContent, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
+import { Textarea } from '@ui-sdk/svelte/textarea';
 import { onMount } from 'svelte';
 import { ago, clock, type Key, reason, reviewer, step, t, tk } from '#lib/i18n.svelte.ts';
+import { back } from '#lib/nav.svelte.ts';
 import { enhance } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
 
@@ -48,7 +53,7 @@ const after =
   };
 </script>
 
-<p><a href="/" class="back">← {t('pkg.back')}</a></p>
+<p><a href={back.home} class="back">← {t('pkg.back')}</a></p>
 <h1>
   {pkg.title}
   {#if data.stage.kind === 'human'}<span class="pill amber">{t('pkg.decide')}</span>
@@ -68,15 +73,18 @@ const after =
 
       <section class="card">
         <h2>{t('pkg.todo')}</h2>
-        <div class="options" role="group" aria-label={t('pkg.todo')}>
+        <RadioGroup class="options" aria-label={t('pkg.todo')} bind:value={choice}>
           {#each OPTIONS as o (o.key)}
-            <button type="button" class="option" class:danger={o.key === 'abort'} aria-pressed={choice === o.key} onclick={() => (choice = o.key)}>
-              <strong>{t(`pkg.${o.key}` as Key)}</strong>
-              {#if o.tag}<span class="tag">{t(o.tag)}</span>{/if}
-              <small>{t(`pkg.${o.key}.hint` as Key)}</small>
-            </button>
+            <label class="option" class:danger={o.key === 'abort'} class:on={choice === o.key}>
+              <Radio value={o.key}><RadioIndicator /></Radio>
+              <span>
+                <strong>{t(`pkg.${o.key}` as Key)}</strong>
+                {#if o.tag}<span class="tag">{t(o.tag)}</span>{/if}
+                <small>{t(`pkg.${o.key}.hint` as Key)}</small>
+              </span>
+            </label>
           {/each}
-        </div>
+        </RadioGroup>
         <form method="POST" action="?/{choice}" use:enhance={after(choice)} class="stack">
           {#if choice === 'reset'}<input type="hidden" name="to" value="READY" />{/if}
           {#if choice === 'abort'}
@@ -84,8 +92,10 @@ const after =
               <p class="warn">{t('pkg.dependents', { n: data.dependents.length, titles: data.dependents.join(', ') })}</p>
             {/if}
           {:else}
-            <label for="note">{t('pkg.note')}</label>
-            <textarea id="note" name="note" rows="3" placeholder={t('pkg.notePlaceholder')}></textarea>
+            <Field>
+              <FieldLabel>{t('pkg.note')}</FieldLabel>
+              <Textarea name="note" rows={3} placeholder={t('pkg.notePlaceholder')} />
+            </Field>
           {/if}
           <Button type="submit">{t(`pkg.confirm.${choice}` as Key)}</Button>
         </form>
@@ -144,7 +154,7 @@ const after =
               <SelectTrigger aria-label={t('pkg.advancedReset')}><SelectValue /></SelectTrigger>
               <SelectContent />
             </Select>
-            <input name="note" aria-label={t('pkg.note')} placeholder={t('pkg.note')} />
+            <Input name="note" aria-label={t('pkg.note')} placeholder={t('pkg.note')} />
             <Button type="submit">Reset</Button>
           </form>
         {/if}
@@ -155,7 +165,7 @@ const after =
             <CollapsibleTrigger>{t('pkg.rescope')}</CollapsibleTrigger>
             <CollapsiblePanel>
               <form method="POST" action="?/rescope" use:enhance class="stack">
-                <textarea name="plan" rows="12" aria-label={t('pkg.rescope')} required>{pkg.execution_plan_markdown ?? ''}</textarea>
+                <Textarea name="plan" rows={12} aria-label={t('pkg.rescope')} required defaultValue={pkg.execution_plan_markdown ?? ''} />
                 <Button type="submit">{t('pkg.rescopeGo')}</Button>
               </form>
             </CollapsiblePanel>
@@ -165,7 +175,7 @@ const after =
             <CollapsiblePanel>
               <form method="POST" action="?/split" use:enhance class="stack">
                 <p class="small">{t('pkg.splitHelp')}</p>
-                <textarea name="slices" rows="10" aria-label={t('pkg.split')} required></textarea>
+                <Textarea name="slices" rows={10} aria-label={t('pkg.split')} required />
                 <Button type="submit">{t('pkg.splitGo')}</Button>
               </form>
             </CollapsiblePanel>
@@ -280,16 +290,16 @@ const after =
   .error { color: var(--red); }
   .ok { color: var(--green); }
   .warn { color: var(--amber); }
-  .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin-bottom: 0.8rem; }
-  @media (max-width: 700px) { .options { grid-template-columns: 1fr; } }
-  .option { text-align: left; display: flex; flex-direction: column; gap: 0.3rem; padding: 0.8rem; border-radius: 0.6rem; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font: inherit; }
-  .option[aria-pressed='true'] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
-  .option.danger[aria-pressed='true'] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
+  .card :global(.options) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin-bottom: 0.8rem; }
+  @media (max-width: 700px) { .card :global(.options) { grid-template-columns: 1fr; } }
+  .option { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.8rem; border-radius: 0.6rem; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  .option > span { display: flex; flex-direction: column; gap: 0.3rem; }
+  .option.on { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+  .option.danger.on { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
   .option small { color: var(--muted); }
   .tag { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   .stack { display: flex; flex-direction: column; gap: 0.5rem; }
   .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-  textarea { font: inherit; }
   .findings { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.6rem; }
   .findings p { margin: 0.2rem 0; color: var(--muted); }
   .findings small { color: var(--faint); }

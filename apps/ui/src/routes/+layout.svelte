@@ -1,8 +1,15 @@
 <script lang="ts">
 import '@ui-sdk/core/web.css';
+import { Button } from '@ui-sdk/svelte/button';
 import { OverlayHost } from '@ui-sdk/svelte/overlays';
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/svelte/segmented-control';
 import { onMount } from 'svelte';
 import { i18n, type Lang, t } from '#lib/i18n.svelte.ts';
+import { back } from '#lib/nav.svelte.ts';
 import { page } from '$app/state';
 
 let { children, data } = $props();
@@ -24,19 +31,18 @@ const langs: { key: Lang; label: string }[] = [
 <header>
   <a class="brand" href="/"><img src="/favicon.svg" alt="" width="26" height="26" /> donePM <span>Factory</span></a>
   <nav aria-label="Main">
-    <a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>{t('nav.home')}</a>
+    <a href={back.home} aria-current={page.url.pathname === '/' ? 'page' : undefined}>{t('nav.home')}</a>
     <a href="/suggestions" aria-current={page.url.pathname.startsWith('/suggestions') ? 'page' : undefined}>{t('nav.suggestions')}</a>
   </nav>
   <span class="live"><span class="pulse" aria-hidden="true"></span>{t('nav.live')}</span>
-  <div class="lang" role="group" aria-label={t('nav.lang')}>
-    {#each langs as l (l.key)}
-      <button type="button" aria-pressed={i18n.lang === l.key} onclick={() => i18n.set(l.key)}>{l.label}</button>
-    {/each}
-  </div>
+  <SegmentedControl aria-label={t('nav.lang')} value={i18n.lang} onValueChange={(v) => v && i18n.set(v as Lang)}>
+    <SegmentedControlIndicator />
+    {#each langs as l (l.key)}<SegmentedControlItem value={l.key}>{l.label}</SegmentedControlItem>{/each}
+  </SegmentedControl>
   {#if data.user}
     <form method="POST" action="/auth/logout">
       <span>{data.user}</span>
-      <button type="submit">{t('nav.logout')}</button>
+      <Button type="submit">{t('nav.logout')}</Button>
     </form>
   {/if}
 </header>
@@ -53,7 +59,7 @@ const langs: { key: Lang; label: string }[] = [
     --green: #3fb97a; --green-bg: #11241a; --green-line: #2d6b48; --green-text: #9fd9b8;
     --red: #f28b82;
     --ui-background: var(--bg); --ui-foreground: var(--text); --ui-primary: var(--blue);
-    --ui-border: var(--line); --ui-muted-foreground: var(--muted);
+    --ui-border: var(--line); --ui-muted-foreground: var(--muted); --ui-muted: var(--panel); --ui-input: var(--line);
   }
   :global(body) { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, system-ui, sans-serif; }
   :global(h1), :global(h2), :global(h3) { font-family: 'Space Grotesk', Inter, system-ui, sans-serif; letter-spacing: -0.01em; }
@@ -79,10 +85,6 @@ const langs: { key: Lang; label: string }[] = [
   nav a:hover { color: var(--text); }
   nav a[aria-current='page'] { color: var(--text); background: var(--surface); }
   .live { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
-  .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .lang button, header form button { background: none; border: 0; color: var(--muted); padding: 0.3rem 0.6rem; font: inherit; font-size: 0.8rem; cursor: pointer; }
-  .lang button[aria-pressed='true'] { background: var(--blue-tint); color: var(--blue-text); }
   header form { display: flex; gap: 0.6rem; align-items: center; color: var(--muted); font-size: 0.85rem; }
-  header form button { border: 1px solid var(--line); border-radius: 8px; }
   main { padding: 2rem; max-width: 84rem; margin: 0 auto; }
 </style>

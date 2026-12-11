@@ -1,6 +1,8 @@
 <script lang="ts">
 import { Button } from '@ui-sdk/svelte/button';
+import { Checkbox, CheckboxIndicator } from '@ui-sdk/svelte/checkbox';
 import { Select, SelectContent, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
+import { Textarea } from '@ui-sdk/svelte/textarea';
 import { enhance } from '$app/forms';
 
 let { data, form } = $props();
@@ -19,8 +21,8 @@ const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
 <h2>Commands und Policy</h2>
 <p>Gilt ab dem nächsten Step eines Pakets. Ungültiges JSON oder ungültige Werte werden abgelehnt; unbekannte Policy-Felder werden ignoriert.</p>
 <form method="POST" action="?/project" use:enhance={() => async ({ update }) => update({ reset: false })} class="grid">
-  <label>commands_json<textarea name="commands" rows="14">{json(p.commands_json)}</textarea></label>
-  <label>policy_json<textarea name="policy" rows="14">{json(p.policy_json)}</textarea></label>
+  <label>commands_json<Textarea name="commands" rows={14} defaultValue={json(p.commands_json)} /></label>
+  <label>policy_json<Textarea name="policy" rows={14} defaultValue={json(p.policy_json)} /></label>
   <div><Button type="submit">Speichern</Button></div>
 </form>
 
@@ -34,10 +36,10 @@ const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
       <small>Cursor <code>{s.sync_cursor ?? '–'}</code>{#if s.last_synced_at}, zuletzt {new Date(s.last_synced_at).toLocaleString('de-DE')}{/if}</small>
     </h3>
     <div class="grid">
-      <label>config_json<textarea name="config" rows="5">{json(s.config_json)}</textarea></label>
-      <label>ownership_rules_json<textarea name="ownership" rows="5">{json(s.ownership_rules_json)}</textarea></label>
+      <label>config_json<Textarea name="config" rows={5} defaultValue={json(s.config_json)} /></label>
+      <label>ownership_rules_json<Textarea name="ownership" rows={5} defaultValue={json(s.ownership_rules_json)} /></label>
     </div>
-    <label class="inline"><input type="checkbox" name="enabled" checked={s.is_enabled} /> aktiv</label>
+    <label class="inline"><Checkbox name="enabled" defaultChecked={s.is_enabled}><CheckboxIndicator /></Checkbox> aktiv</label>
     <Button type="submit">Source speichern</Button>
   </form>
 {:else}
@@ -51,8 +53,8 @@ const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
     <SelectContent />
   </Select>
   <div class="grid">
-    <label>config_json<textarea name="config" rows="4" placeholder={'{"project_key": "ABC"} für jira, {} für GitHub'}></textarea></label>
-    <label>ownership_rules_json<textarea name="ownership" rows="4" placeholder={'{"required_labels": ["factory"]}'}></textarea></label>
+    <label>config_json<Textarea name="config" rows={4} placeholder={'{"project_key": "ABC"} für jira, {} für GitHub'} /></label>
+    <label>ownership_rules_json<Textarea name="ownership" rows={4} placeholder={'{"required_labels": ["factory"]}'} /></label>
   </div>
   <Button type="submit">Hinzufügen</Button>
 </form>
@@ -61,7 +63,7 @@ const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
   label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
   label.inline { flex-direction: row; align-items: center; }
-  textarea { font: 0.8rem ui-monospace, monospace; }
+  form :global(textarea) { font: 0.8rem ui-monospace, monospace; }
   .source { border: 1px solid #8884; border-radius: 0.5rem; padding: 0.75rem 1rem; margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
   .source h3 { margin: 0; font-size: 1rem; }
   small { font-weight: 400; color: #888; }
