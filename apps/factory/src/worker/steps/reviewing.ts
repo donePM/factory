@@ -9,6 +9,7 @@ import { sandboxEnv } from '../../runner/env.ts';
 import type { ReviewerInput } from '../../runner/types.ts';
 import { writeArtifact } from '../artifacts.ts';
 import { checkAborted, type Step, type StepContext } from '../context.ts';
+import { liveLog } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
@@ -45,7 +46,12 @@ export const reviewing: Step = async (ctx, pkg) => {
         const res = await ctx.runner.runReviewer(
           kind,
           kind === 'UX_A11Y' && a11y ? { ...input, a11yReport: a11y.report } : input,
-          { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
+          {
+            cwd: wt,
+            signal,
+            timeoutMs: cfg.agentTimeoutSeconds * 1000,
+            liveLog: liveLog(cfg.dataDir, pkg.id, `review-${kind}`),
+          },
         );
         await recordUsage(pool, pkg.id, res.usage);
         return res;

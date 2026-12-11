@@ -1,5 +1,12 @@
 /** What the web UI may use: read models plus the human actions the CLI offers. */
-export { IllegalTransitionError, RESET_TARGETS, TERMINAL_STATES } from '@factory/core';
+export {
+  FLOW,
+  IllegalTransitionError,
+  RESET_TARGETS,
+  type Stage,
+  stageOf,
+  TERMINAL_STATES,
+} from '@factory/core';
 export {
   authorizeUrl,
   isAllowed,
@@ -51,3 +58,4 @@ export {
   type SuggestionRow,
 } from './db/suggestions.ts';
 export { type DiffStat, diffStat } from './git/worktree.ts';
+export { liveActivity } from './worker/artifacts.ts';

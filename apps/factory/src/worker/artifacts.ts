@@ -1,5 +1,6 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { agentActivity } from '@factory/core';
 import { artifactDir } from './paths.ts';
 
 const TAIL_LINES = 200;
@@ -22,4 +23,18 @@ export async function writeArtifact(
   const path = join(dir, `${step}-${n}.log`);
   await writeFile(path, content);
   return { path, tail: tail(content) };
+}
+
+/** What the agent of a package did last, in plain words, from its newest live log; null without one. */
+export async function liveActivity(
+  dataDir: string,
+  packageId: string,
+  lines = 30,
+): Promise<{ lines: string[]; at: Date } | null> {
+  const dir = artifactDir(dataDir, packageId);
+  const files = (await readdir(dir).catch(() => [])).filter((f) => f.endsWith('.live'));
+  const stats = await Promise.all(files.map(async (f) => ({ f, at: (await stat(join(dir, f))).mtime })));
+  const newest = stats.sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  if (!newest) return null;
+  return { lines: agentActivity(await readFile(join(dir, newest.f), 'utf8'), lines), at: newest.at };
 }

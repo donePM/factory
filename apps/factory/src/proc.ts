@@ -24,6 +24,7 @@ export async function runGroup(
     timeoutMs: number;
     signal?: AbortSignal;
     shell?: boolean;
+    onStdout?: ((chunk: string) => void) | undefined;
   },
 ): Promise<ProcResult> {
   const child = execa(file, args, {
@@ -36,6 +37,7 @@ export async function runGroup(
     shell: opts.shell ?? false,
     all: false,
   });
+  if (opts.onStdout) child.stdout?.on('data', (b: Buffer) => opts.onStdout?.(String(b)));
   let timedOut = false;
   let cancelled = false;
   const killGroup = (signal: NodeJS.Signals) => {

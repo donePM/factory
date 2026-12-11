@@ -6,12 +6,14 @@ import {
   findPackage,
   listReviews,
   listTransitions,
+  liveActivity,
   RESET_TARGETS,
   rescopePackage,
   resetPackage,
   resumeAfterFix,
   retryPackage,
   splitPackage,
+  stageOf,
 } from '@factory/app/api';
 import { error, fail } from '@sveltejs/kit';
 import { act } from '#lib/server/act.ts';
@@ -22,8 +24,13 @@ export const load: PageServerLoad = async ({ params }) => {
   const pkg = await findPackage(db(), params.id);
   if (!pkg) error(404, 'package not found');
   const hasWorktree = pkg.worktree_path !== null && existsSync(pkg.worktree_path);
+  const stage = stageOf(pkg.state);
+  const dataDir = process.env.FACTORY_DATA_DIR;
   return {
     pkg,
+    stage: { label: stage.label, hint: stage.hint, kind: stage.kind },
+    active: !!pkg.lease_expires_at && pkg.lease_expires_at.getTime() > Date.now(),
+    live: dataDir ? await liveActivity(dataDir, pkg.id) : null,
     transitions: await listTransitions(db(), pkg.id),
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.

@@ -15,7 +15,7 @@ const escalation = $derived(
 );
 
 onMount(() => {
-  const t = setInterval(invalidateAll, 5000);
+  const t = setInterval(invalidateAll, 3000);
   return () => clearInterval(t);
 });
 
@@ -31,6 +31,21 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
   {#if pkg.pr_url?.startsWith('https://')}<br /><a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
   {#if pkg.approved_by}<br />Freigegeben von {pkg.approved_by}{/if}
 </p>
+
+<section class="now" class:busy={data.active} aria-live="polite">
+  <h2>
+    {#if data.active}<span class="pulse" aria-hidden="true"></span>{/if}
+    {data.stage.kind === 'human' ? '👤 ' : ''}{data.stage.label}
+    <small>{data.active ? 'läuft gerade' : terminal ? 'abgeschlossen' : 'wartet'}</small>
+  </h2>
+  <p>{data.stage.hint}</p>
+  {#if data.live?.lines.length}
+    <h3>Was die KI zuletzt getan hat <small>({new Date(data.live.at).toLocaleTimeString('de-DE')})</small></h3>
+    <ol class="activity">
+      {#each [...data.live.lines].reverse() as line, i (i)}<li class:latest={i === 0}>{line}</li>{/each}
+    </ol>
+  {/if}
+</section>
 
 {#if form?.error}<p role="alert" class="error">{form.error}</p>{/if}
 
@@ -185,4 +200,15 @@ const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ??
   .error { color: #a00; }
   .stack { display: flex; flex-direction: column; gap: 0.5rem; max-width: 48rem; }
   textarea { font: 0.85rem ui-monospace, monospace; }
+  .now { border: 1px solid #8884; border-radius: 0.6rem; padding: 0.8rem 1rem; margin: 1rem 0; }
+  .now.busy { border-color: #2b5fd9; background: #2b5fd90a; }
+  .now h2 { font-size: 1.05rem; margin: 0; display: flex; gap: 0.6rem; align-items: center; }
+  .now h2 small, .now h3 small { font-weight: 400; color: #777; font-size: 0.85rem; }
+  .now p { margin: 0.3rem 0 0; color: #666; }
+  .now h3 { font-size: 0.9rem; margin: 0.9rem 0 0.3rem; }
+  .activity { margin: 0; padding-left: 1.2rem; max-height: 16rem; overflow: auto; font-size: 0.85rem; color: #555; }
+  .activity li.latest { color: #2b5fd9; font-weight: 600; }
+  .pulse { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #2b5fd9; animation: pulse 1.4s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 #2b5fd9aa; } 100% { box-shadow: 0 0 0 0.6rem #2b5fd900; } }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 </style>

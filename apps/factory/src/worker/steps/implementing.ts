@@ -5,7 +5,7 @@ import { filesWithConflictMarkers, restartOnTarget } from '../../git/integrate.t
 import { branchDiff, commitAll } from '../../git/worktree.ts';
 import { writeArtifact } from '../artifacts.ts';
 import { checkAborted, type Step } from '../context.ts';
-import { shortId } from '../paths.ts';
+import { liveLog, shortId } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
@@ -50,7 +50,12 @@ export const implementing: Step = async (ctx, pkg) => {
       plan: pkg.execution_plan_markdown,
       remediation: pkg.loop_type === 'PR_REMEDIATION',
     },
-    { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
+    {
+      cwd: wt,
+      signal,
+      timeoutMs: cfg.agentTimeoutSeconds * 1000,
+      liveLog: liveLog(cfg.dataDir, pkg.id, 'build'),
+    },
   );
   await recordUsage(pool, pkg.id, res.usage);
   checkAborted(signal);
