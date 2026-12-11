@@ -51,8 +51,8 @@ const EDGES: Record<PackageState, readonly PackageState[]> = {
   AWAITING_INTEGRATION: ['INTEGRATING'],
   INTEGRATING: ['IMPLEMENTING', 'INTEGRATING', 'COMPLETED', 'AWAITING_HUMAN_APPROVAL'],
   AWAITING_HUMAN_APPROVAL: ['AWAITING_INTEGRATION'],
-  // VERIFYING_LOCAL: a human pushed a fix to the branch (doc 09 §2).
-  ESCALATED: ['READY', 'IMPLEMENTING', 'VERIFYING_LOCAL'],
+  // VERIFYING_LOCAL: a human pushed a fix to the branch (doc 09 §2). AWAITING_INTEGRATION: "just merge".
+  ESCALATED: ['READY', 'IMPLEMENTING', 'VERIFYING_LOCAL', 'AWAITING_INTEGRATION'],
   COMPLETED: [],
   FAILED: [],
   CANCELLED: [],
@@ -89,6 +89,10 @@ export function isWorkerState(state: PackageState): state is WorkerState {
 /** Targets of the human "reset to state" action (decision Slice 2): restart fresh or continue the branch. */
 export const RESET_TARGETS = ['READY', 'IMPLEMENTING'] as const satisfies readonly PackageState[];
 export type ResetTarget = (typeof RESET_TARGETS)[number];
+
+/** A human merged the work outside the factory: an escalated or cancelled package counts as done. */
+export const canMarkMerged = (from: PackageState, to: PackageState): boolean =>
+  to === 'COMPLETED' && (from === 'ESCALATED' || from === 'CANCELLED');
 
 /** A reset bypasses the normal edges on purpose: any non-terminal state may go back to a reset target. */
 export function canReset(from: PackageState, to: PackageState): boolean {

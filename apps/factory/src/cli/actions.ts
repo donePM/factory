@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import {
   AttemptCountersSchema,
+  canMarkMerged,
+  canReset,
   PACKAGE_STATES,
   type PackageState,
   type ResetTarget,
@@ -27,6 +29,35 @@ export async function approvePackage(pool: pg.Pool, idOrPrefix: string, actor: s
     reasonCode: 'HUMAN_APPROVED',
     summary: `approved by ${actor}`,
     patch: { approved_at: new Date(), approved_by: actor },
+  });
+}
+
+/** "Einfach mergen": ESCALATED → AWAITING_INTEGRATION; the integrator rebases, checks, waits for CI and merges. */
+export async function mergePackage(pool: pg.Pool, idOrPrefix: string, actor: string): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  if (pkg.branch_name === null) throw new HumanActionError('package has no branch to merge');
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED'],
+    to: 'AWAITING_INTEGRATION',
+    actor,
+    reasonCode: 'HUMAN_MERGE',
+    summary: `merge requested by ${actor}`,
+    patch: { approved_at: new Date(), approved_by: actor },
+  });
+}
+
+/** ESCALATED or CANCELLED → COMPLETED: a human merged it outside the factory, its dependents may start. */
+export async function markMerged(pool: pg.Pool, idOrPrefix: string, actor: string): Promise<PackageRow> {
+  const pkg = await resolve(pool, idOrPrefix);
+  return humanTransition(pool, {
+    packageId: pkg.id,
+    from: ['ESCALATED', 'CANCELLED'],
+    to: 'COMPLETED',
+    actor,
+    reasonCode: 'HUMAN_MERGED_OUTSIDE',
+    summary: `merged outside the factory, marked done by ${actor}`,
+    edge: canMarkMerged,
   });
 }
 
@@ -84,7 +115,7 @@ export async function resetPackage(
     reasonCode: 'HUMAN_RESET',
     summary,
     context: { reason_code: 'HUMAN_RESET', summary },
-    reset: true,
+    edge: canReset,
     patch: {
       attempt_counters_json: AttemptCountersSchema.parse(to === 'IMPLEMENTING' ? { implement: 1 } : {}),
       ...(to === 'IMPLEMENTING' ? { started_at: new Date() } : {}),

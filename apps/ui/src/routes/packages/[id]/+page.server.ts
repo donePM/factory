@@ -10,6 +10,8 @@ import {
   listReviews,
   listTransitions,
   liveActivity,
+  markMerged,
+  mergePackage,
   parsePolicy,
   RESET_TARGETS,
   rescopePackage,
@@ -92,6 +94,8 @@ export const actions: Actions = {
     return act(() => resetPackage(db(), params.id, actor(locals), to, note(f)));
   },
   abort: ({ params, locals }) => act(() => cancelPackage(db(), params.id, actor(locals))),
+  merge: ({ params, locals }) => act(() => mergePackage(db(), params.id, actor(locals))),
+  merged: ({ params, locals }) => act(() => markMerged(db(), params.id, actor(locals))),
   rescope: async ({ params, request, locals }) => {
     const f = await request.formData();
     return act(() => rescopePackage(db(), params.id, actor(locals), String(f.get('plan') ?? '')));

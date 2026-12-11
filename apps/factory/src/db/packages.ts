@@ -2,7 +2,6 @@ import {
   type AttemptCounters,
   AttemptCountersSchema,
   assertTransition,
-  canReset,
   IllegalTransitionError,
   isWorkerState,
   type PackageState,
@@ -304,8 +303,8 @@ export async function humanTransition(
     summary: string;
     context?: unknown;
     patch?: PackagePatch;
-    /** Human reset: checks canReset instead of the normal edges. */
-    reset?: boolean;
+    /** Human override (reset, merged outside): checks this instead of the normal edges. */
+    edge?: (from: PackageState, to: PackageState) => boolean;
     /** Runs in the same transaction after the update, e.g. the sub-slices of a split. */
     also?: (client: pg.PoolClient, pkg: PackageRow) => Promise<void>;
   },
@@ -320,8 +319,8 @@ export async function humanTransition(
     if (!input.from.includes(pkg.state)) {
       throw new HumanActionError(`package is ${pkg.state}, expected one of ${input.from.join(', ')}`);
     }
-    if (!input.reset) assertTransition(pkg.state, input.to);
-    else if (!canReset(pkg.state, input.to)) throw new IllegalTransitionError(pkg.state, input.to);
+    if (!input.edge) assertTransition(pkg.state, input.to);
+    else if (!input.edge(pkg.state, input.to)) throw new IllegalTransitionError(pkg.state, input.to);
     const patch = patchSql(input.patch ?? {}, 3);
     const { rows } = await client.query<PackageRow>(
       `UPDATE execution_packages
