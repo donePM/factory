@@ -94,8 +94,15 @@ const en = {
   'time.h': '{n} h ago',
   'time.d': '{n} days ago',
 
-  'reason.BUDGET_EXHAUSTED':
-    'The AI tried {n} times and still could not finish. It stopped so it does not burn more budget.',
+  'reason.BUDGET_EXHAUSTED': 'A budget ran out. The AI stopped so it does not burn more.',
+  'reason.budget.implement':
+    'The AI tried {n} times and still could not finish. Limit: "Attempts per task" in the project rules.',
+  'reason.budget.security':
+    'The security review rejected the change {n} times. Limit: "Security rejections" in the project rules.',
+  'reason.budget.review':
+    'The reviewers asked for changes {n} times. Limit: "Review rejections" in the project rules.',
+  'reason.budget.rebase': 'Merging failed {n} times on newer changes in the project.',
+  'reason.budget.tokens': 'The token budget of the task is used up.',
   'reason.PACKAGE_TIMEOUT': 'The task took too long and was stopped.',
   'reason.CONFIG_INVALID': 'The project settings are invalid, so the AI cannot work on it.',
   'reason.REBASE_CONFLICT': 'The change clashes with newer changes in the project.',
@@ -221,6 +228,8 @@ const en = {
     'The key rules. Everything else keeps sensible defaults. Applies from the next step of a task.',
   'proj.maxPrs': 'At most open pull requests',
   'proj.attempts': 'Attempts per task',
+  'proj.securityRejections': 'Security rejections',
+  'proj.reviewRejections': 'Review rejections',
   'proj.autoMerge': 'Merge checked changes automatically',
   'proj.assignee': 'Assign GitHub issues and PRs to (login)',
   'proj.trackerHint':
@@ -356,7 +365,15 @@ const de: Record<Key, string> = {
   'time.d': 'vor {n} Tagen',
 
   'reason.BUDGET_EXHAUSTED':
-    'Die KI hat es {n}-mal versucht und ist nicht fertig geworden. Sie hat angehalten, damit kein weiteres Budget verbraucht wird.',
+    'Ein Budget ist aufgebraucht. Die KI hat angehalten, damit nicht mehr verbraucht wird.',
+  'reason.budget.implement':
+    'Die KI hat es {n}-mal versucht und ist nicht fertig geworden. Grenze: „Versuche pro Aufgabe“ in den Projektregeln.',
+  'reason.budget.security':
+    'Die Sicherheitsprüfung hat die Änderung {n}-mal abgelehnt. Grenze: „Sicherheits-Ablehnungen“ in den Projektregeln.',
+  'reason.budget.review':
+    'Die Gutachter haben {n}-mal Änderungen verlangt. Grenze: „Gutachter-Ablehnungen“ in den Projektregeln.',
+  'reason.budget.rebase': 'Das Zusammenführen ist {n}-mal an neueren Änderungen gescheitert.',
+  'reason.budget.tokens': 'Das Token-Budget der Aufgabe ist aufgebraucht.',
   'reason.PACKAGE_TIMEOUT': 'Die Aufgabe hat zu lange gedauert und wurde gestoppt.',
   'reason.CONFIG_INVALID': 'Die Projekt-Einstellungen sind ungültig, die KI kann nicht arbeiten.',
   'reason.REBASE_CONFLICT': 'Die Änderung kollidiert mit neueren Änderungen im Projekt.',
@@ -484,6 +501,8 @@ const de: Record<Key, string> = {
     'Die wichtigsten Regeln. Alles andere bleibt auf sinnvollen Voreinstellungen. Gilt ab dem nächsten Schritt einer Aufgabe.',
   'proj.maxPrs': 'Höchstens offene Pull Requests',
   'proj.attempts': 'Versuche pro Aufgabe',
+  'proj.securityRejections': 'Sicherheits-Ablehnungen',
+  'proj.reviewRejections': 'Gutachter-Ablehnungen',
   'proj.autoMerge': 'Geprüfte Änderungen automatisch zusammenführen',
   'proj.assignee': 'GitHub-Issues und PRs zuweisen an (Login)',
   'proj.trackerHint':
@@ -572,11 +591,22 @@ const REVIEWERS: Record<string, Key> = {
 };
 export const reviewer = (kind: string) => (REVIEWERS[kind] ? t(REVIEWERS[kind]) : kind);
 
-export type Why = { code: string; rounds: number; detail: string; findings: number; reviewer: string };
+export type Why = {
+  code: string;
+  rounds: number;
+  budget: string;
+  tries: number;
+  detail: string;
+  findings: number;
+  reviewer: string;
+};
 /** Why a task waits for a person, in plain words. */
 export function reason(stage: string, w: Why): string {
   if (stage === 'approve') return t('needs.approve');
-  const head = tk(`reason.${w.code}`, 'reason.other', { n: w.rounds });
+  const head =
+    w.code === 'BUDGET_EXHAUSTED' && w.budget
+      ? tk(`reason.budget.${w.budget}`, 'reason.BUDGET_EXHAUSTED', { n: w.tries })
+      : tk(`reason.${w.code}`, 'reason.other', { n: w.rounds });
   const tail = w.findings
     ? t('reason.findings', { who: reviewer(w.reviewer), n: w.findings })
     : w.detail

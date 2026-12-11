@@ -157,6 +157,8 @@ const summary = (r: Rules) =>
     <div class="grid">
       <Field><FieldLabel>{t('proj.maxPrs')}</FieldLabel><Input name="max_open_factory_prs" type="number" min="1" defaultValue={String(pr.max_open_factory_prs)} /></Field>
       <Field><FieldLabel>{t('proj.attempts')}</FieldLabel><Input name="max_implement_attempts" type="number" min="1" defaultValue={String(budgets.max_implement_attempts)} /></Field>
+      <Field><FieldLabel>{t('proj.securityRejections')}</FieldLabel><Input name="max_security_rejections" type="number" min="1" defaultValue={String(budgets.max_security_rejections)} /></Field>
+      <Field><FieldLabel>{t('proj.reviewRejections')}</FieldLabel><Input name="max_review_rejections" type="number" min="1" defaultValue={String(budgets.max_review_rejections)} /></Field>
       <Field><FieldLabel>{t('proj.assignee')}</FieldLabel><Input name="assignee" placeholder="octocat" defaultValue={tracker.assignee} /></Field>
     </div>
     <p class="muted">{t('proj.trackerHint', { label: tracker.in_progress_label })}</p>
