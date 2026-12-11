@@ -1,0 +1,61 @@
+/* ui-sdk sits between Tailwind's base and utilities, so utilities and the rules below win over it.
+   No preflight: it would reset the headings and lists of the existing pages. */
+@layer theme, base, ui-sdk, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-muted: var(--muted);
+  --color-accent: var(--blue);
+}
+
+@layer components {
+  [data-slot="button"] {
+    @apply h-9 rounded-lg border-line bg-surface px-4 font-medium shadow-sm transition-colors duration-150;
+    &:hover:not([data-disabled]) {
+      @apply border-accent bg-panel;
+    }
+    &:focus-visible {
+      @apply outline-2 outline-offset-2 outline-accent;
+    }
+    &:active:not([data-disabled]) {
+      @apply translate-y-px;
+    }
+    &[data-variant="solid"] {
+      @apply h-10 border-accent bg-accent px-5 font-semibold text-white shadow-md shadow-blue-950/40;
+    }
+    &[data-variant="solid"]:hover:not([data-disabled]) {
+      @apply border-blue-400 bg-blue-500;
+    }
+  }
+
+  [data-slot="segmented-control"] {
+    @apply gap-0.5 rounded-xl border-line bg-panel p-1;
+  }
+  [data-slot="segmented-control-item"] {
+    @apply h-8 rounded-lg px-3.5 text-sm transition-colors duration-150;
+    &[data-checked] {
+      @apply text-white;
+    }
+    &:focus-visible {
+      @apply outline-2 outline-offset-1 outline-accent;
+    }
+  }
+  [data-slot="segmented-control-indicator"] {
+    @apply rounded-lg border-0 bg-accent shadow-md shadow-blue-950/40 transition-all duration-200 ease-out;
+  }
+
+  [data-slot="collapsible-trigger"] {
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-0 py-1 font-medium text-[var(--blue-text)];
+    &:hover {
+      @apply text-white;
+    }
+    &:focus-visible {
+      @apply outline-2 outline-offset-2 outline-accent;
+    }
+  }
+}

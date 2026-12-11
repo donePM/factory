@@ -1,6 +1,8 @@
 <script lang="ts">
 import { Button } from '@ui-sdk/svelte/button';
 import { onMount } from 'svelte';
+import Crumbs from '#lib/Crumbs.svelte';
+import { t } from '#lib/i18n.svelte.ts';
 import { enhance } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
 
@@ -12,6 +14,7 @@ onMount(() => {
 });
 </script>
 
+<Crumbs trail={[{ label: t('nav.suggestions') }]} />
 <h1>Gruppierungsvorschläge</h1>
 <p>Die Items eines offenen Vorschlags werden bis zu 24 h zurückgehalten. Annehmen bündelt sie in ein Paket, Verwerfen gibt sie einzeln frei.</p>
 
