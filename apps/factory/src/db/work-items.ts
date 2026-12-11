@@ -233,3 +233,21 @@ export async function packageWorkItems(
   );
   return rows;
 }
+
+export type IncomingItem = {
+  id: string;
+  project_id: string;
+  title: string;
+  external_url: string | null;
+  status: string;
+  updated_at: Date;
+};
+
+/** Items seen but not packaged yet: the bundler takes INGESTED ones debounce_seconds after their last change. */
+export async function listIncoming(db: pg.Pool | pg.PoolClient): Promise<IncomingItem[]> {
+  const { rows } = await db.query<IncomingItem>(
+    `SELECT id, project_id, title, external_url, status, updated_at FROM work_items
+      WHERE status IN ('INGESTED', 'QUEUED_FOR_BUNDLING') ORDER BY updated_at`,
+  );
+  return rows;
+}

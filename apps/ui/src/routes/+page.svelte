@@ -221,9 +221,13 @@ const status = (p: { active: boolean; stage: string }) =>
       <ul class="mini">
         {#each data.next as q (q.id)}
           <li><a href="/packages/{q.id}">{q.title}</a><small>{q.waitsFor ? t('next.waitsFor', { title: q.waitsFor }) : q.sharesFilesWith ? t('next.sharesFiles', { title: q.sharesFilesWith }) : t('next.ready')}</small></li>
-        {:else}
-          <li class="quiet">{t('next.none')}</li>
         {/each}
+        {#each data.incoming as w (w.id)}
+          <li class="incoming">{#if w.url}<a href={w.url} target="_blank" rel="noreferrer">{w.title}</a>{:else}{w.title}{/if}<small>{w.inSeconds ? t('next.incoming', { n: w.inSeconds }) : t('next.incomingNow')}</small></li>
+        {/each}
+        {#if !data.next.length && !data.incoming.length}
+          <li class="quiet">{t('next.none')}</li>
+        {/if}
       </ul>
     </section>
 
@@ -340,6 +344,7 @@ const status = (p: { active: boolean; stage: string }) =>
   .lines li.latest { color: var(--blue-text); font-weight: 600; }
   .mini { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
   .mini li { display: grid; padding: 0.55rem 0.8rem; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; }
+  .mini li.incoming { border-style: dashed; background: none; }
   .mini li.quiet { background: none; border: 0; padding: 0; }
   .mini a { color: var(--text); text-decoration: none; }
   .mini small { color: var(--muted); font-size: 0.8rem; }
