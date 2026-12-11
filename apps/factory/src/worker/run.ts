@@ -76,7 +76,12 @@ export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<bool
     await trackStart(ctx, pkg);
     while (isWorkerState(pkg.state) && pkg.lease_owner === cfg.workerId) {
       checkAborted(ctx.signal);
-      if (pkg.state !== 'READY' && isTimedOut(pkg.started_at, new Date(), project.policy.budgets)) {
+      // INTEGRATING may wait long on GitHub's runners; CI_TIMEOUT bounds that wait, not the package budget.
+      if (
+        pkg.state !== 'READY' &&
+        pkg.state !== 'INTEGRATING' &&
+        isTimedOut(pkg.started_at, new Date(), project.policy.budgets)
+      ) {
         await transition(pool, {
           pkg,
           to: 'ESCALATED',

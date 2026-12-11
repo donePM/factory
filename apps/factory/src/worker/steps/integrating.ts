@@ -273,7 +273,8 @@ async function awaitCi(
         summary: `CI failed on ${head.slice(0, 12)}: ${ci.failed.map((r) => r.name).join(', ')}`,
         log_tail: logs.join('\n\n'),
       },
-      { failed: 'verify' },
+      // The new round gets the full package time: the CI wait before it was not the coder's.
+      { failed: 'verify', patch: { started_at: new Date() } },
     );
   }
   const last = (await listTransitions(pool, pkg.id)).at(-1);
