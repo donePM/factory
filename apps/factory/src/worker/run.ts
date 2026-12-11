@@ -25,6 +25,7 @@ import { ready } from './steps/ready.ts';
 import { reviewing } from './steps/reviewing.ts';
 import { security } from './steps/security.ts';
 import { verifying } from './steps/verifying.ts';
+import { trackStart } from './tracker.ts';
 
 const STEPS: Record<WorkerState, Step> = {
   READY: ready,
@@ -70,6 +71,7 @@ export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<bool
   const lease = holdLease(pool, pkg.id, cfg.workerId, cfg);
   const ctx: StepContext = { ...deps, project, signal: AbortSignal.any([lease.signal, stop]) };
   try {
+    await trackStart(ctx, pkg);
     while (isWorkerState(pkg.state) && pkg.lease_owner === cfg.workerId) {
       checkAborted(ctx.signal);
       if (pkg.state !== 'READY' && isTimedOut(pkg.started_at, new Date(), project.policy.budgets)) {

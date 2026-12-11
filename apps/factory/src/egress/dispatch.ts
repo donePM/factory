@@ -2,6 +2,7 @@ import {
   ClosePrPayloadSchema,
   MergePrPayloadSchema,
   OpenPrPayloadSchema,
+  TrackIssuePayloadSchema,
   UpdatePrPayloadSchema,
 } from '@factory/core';
 import { claimDue, markRetry, markSent, type OutboxRow, setPackagePr } from '../db/outbox.ts';
@@ -41,6 +42,21 @@ const GITHUB: Record<string, Handler> = {
   async UPDATE_PR(gh, row) {
     const p = UpdatePrPayloadSchema.parse(row.payload_json);
     await gh.comment(p.repo, p.pr_number, p.comment);
+  },
+  /** shortcut: a retry after the comment may comment twice, until events track their sub-steps. */
+  async TRACK_ISSUE(gh, row) {
+    const p = TrackIssuePayloadSchema.parse(row.payload_json);
+    const path = `/repos/${p.repo}/issues/${p.number}`;
+    if (p.assignees.length) await gh.call('POST', `${path}/assignees`, { assignees: p.assignees });
+    if (p.add_label) await gh.call('POST', `${path}/labels`, { labels: [p.add_label] });
+    if (p.remove_label)
+      await gh
+        .call('DELETE', `${path}/labels/${encodeURIComponent(p.remove_label)}`)
+        .catch((err: unknown) => {
+          if (!(err instanceof HttpError && err.status === 404)) throw err;
+        });
+    if (p.comment) await gh.comment(p.repo, p.number, p.comment);
+    if (p.close) await gh.call('PATCH', path, { state: 'closed', state_reason: 'completed' });
   },
 };
 

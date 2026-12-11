@@ -47,5 +47,10 @@ export function policyFields(f: FormData): Obj {
       auto_merge: { ...obj(pr.auto_merge), enabled: f.get('auto_merge') === 'on' },
     },
     budgets: { ...budgets, ...(attempts ? { max_implement_attempts: Number(attempts) } : {}) },
+    tracker: {
+      ...obj(policy.tracker),
+      assignee: text(f, 'assignee'),
+      on_done: f.get('close_done') === 'on' ? 'close' : 'comment',
+    },
   };
 }

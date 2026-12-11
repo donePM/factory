@@ -11,6 +11,7 @@ import { diffStat, removeWorktree } from '../../git/worktree.ts';
 import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
+import { trackDone } from '../tracker.ts';
 import { openWorkspace, remoteGit, withWorktreeLock } from '../workspace.ts';
 import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 
@@ -207,6 +208,7 @@ export const integrating: Step = async (ctx, pkg) => {
       });
     }
   }
+  await trackDone(ctx, pkg);
   await transition(pool, {
     pkg,
     to: 'COMPLETED',
@@ -266,6 +268,7 @@ async function remediate(
       },
     });
   }
+  await trackDone(ctx, pkg);
   await transition(pool, {
     pkg,
     to: 'COMPLETED',

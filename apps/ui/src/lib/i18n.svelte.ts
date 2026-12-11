@@ -218,6 +218,10 @@ const en = {
   'proj.maxPrs': 'At most open pull requests',
   'proj.attempts': 'Attempts per task',
   'proj.autoMerge': 'Merge checked changes automatically',
+  'proj.assignee': 'Assign GitHub issues and PRs to (login)',
+  'proj.trackerHint':
+    'While the factory works on a GitHub issue or PR it assigns it, adds the label {label} and comments; when everything is done it removes the label and comments.',
+  'proj.closeDone': 'Close GitHub issues when done (otherwise comment only)',
   'proj.dev': 'For developers: commands and all rules as JSON',
   'proj.devHint':
     'Shows every key with its current value or default. Optional without default: budgets.max_tokens_per_package; commands setup, lint, typecheck, test, a11y_runtime. Invalid JSON or values are rejected. The fields above win over the JSON.',
@@ -473,6 +477,10 @@ const de: Record<Key, string> = {
   'proj.maxPrs': 'Höchstens offene Pull Requests',
   'proj.attempts': 'Versuche pro Aufgabe',
   'proj.autoMerge': 'Geprüfte Änderungen automatisch zusammenführen',
+  'proj.assignee': 'GitHub-Issues und PRs zuweisen an (Login)',
+  'proj.trackerHint':
+    'Solange die Factory an einem GitHub-Issue oder PR arbeitet, weist sie es zu, setzt das Label {label} und kommentiert; ist alles fertig, entfernt sie das Label und kommentiert.',
+  'proj.closeDone': 'GitHub-Issues schließen, wenn fertig (sonst nur kommentieren)',
   'proj.dev': 'Für Entwickler: Befehle und alle Regeln als JSON',
   'proj.devHint':
     'Zeigt jeden Schlüssel mit aktuellem Wert oder Standard. Optional ohne Standard: budgets.max_tokens_per_package; bei den Befehlen setup, lint, typecheck, test, a11y_runtime. Ungültiges JSON oder ungültige Werte werden abgelehnt. Die Felder oben gehen vor.',

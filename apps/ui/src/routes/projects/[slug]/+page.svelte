@@ -26,6 +26,7 @@ type Config = { repo?: string; project_key?: string; jql?: string };
 const DEFAULT_RULES: Rules = { excluded_labels: ['wontfix', 'human-only', 'blocked'] };
 const pr = $derived(data.policy.pr_and_integration);
 const budgets = $derived(data.policy.budgets);
+const tracker = $derived(data.policy.tracker);
 const num = (n: number) => n.toLocaleString(i18n.lang === 'de' ? 'de-DE' : 'en-GB');
 
 let type = $state('github_issues');
@@ -156,8 +157,11 @@ const summary = (r: Rules) =>
     <div class="grid">
       <Field><FieldLabel>{t('proj.maxPrs')}</FieldLabel><Input name="max_open_factory_prs" type="number" min="1" defaultValue={String(pr.max_open_factory_prs)} /></Field>
       <Field><FieldLabel>{t('proj.attempts')}</FieldLabel><Input name="max_implement_attempts" type="number" min="1" defaultValue={String(budgets.max_implement_attempts)} /></Field>
+      <Field><FieldLabel>{t('proj.assignee')}</FieldLabel><Input name="assignee" placeholder="octocat" defaultValue={tracker.assignee} /></Field>
     </div>
+    <p class="muted">{t('proj.trackerHint', { label: tracker.in_progress_label })}</p>
     <label class="check"><Checkbox name="auto_merge" defaultChecked={pr.auto_merge.enabled}><CheckboxIndicator /></Checkbox> {t('proj.autoMerge')}</label>
+    <label class="check"><Checkbox name="close_done" defaultChecked={tracker.on_done === 'close'}><CheckboxIndicator /></Checkbox> {t('proj.closeDone')}</label>
     <Collapsible>
       <CollapsibleTrigger>{t('proj.dev')}</CollapsibleTrigger>
       <CollapsiblePanel>
