@@ -1,7 +1,7 @@
 #!/bin/sh
 # Worker for execution_target macos on the Mac itself (doc 11 §4): reads .env, claims only macos,
-# runs the agent and the commands under Seatbelt. Usage: host-worker.sh up|add|down|status|logs|needed
-# Instance 1 is the main one; `add` starts the next free instance 2, 3, … (N=<n> picks one for logs).
+# runs the agent and the commands under Seatbelt. Usage: host-worker.sh up|add|stop|down|status|logs|needed
+# Instance 1 is the main one; `add` starts the next free instance 2, 3, … (N=<n> picks one for logs and stop).
 set -eu
 cd "$(dirname "$0")/.."
 set -a; . ./.env; set +a
@@ -46,6 +46,10 @@ up)
 add)
   n=2; while at "$n"; running; do n=$((n + 1)); done
   start ;;
+stop) # N=<n> or the newest extra instance; the main one stays
+  n=${N:-1}; [ -n "${N:-}" ] || for i in $(each); do at "$i"; running && n=$i; done
+  [ "$n" != 1 ] || { echo "kein zusätzlicher Host-Worker läuft (Haupt-Worker: make down)" >&2; exit 1; }
+  at "$n"; stop ;;
 down) for n in $(each); do at "$n"; stop; done ;;
 status)
   for n in $(each); do
@@ -53,5 +57,5 @@ status)
     if running; then echo "host worker $WORKER_ID läuft (pid $(cat "$pid"))"; elif [ "$n" = 1 ]; then echo "host worker läuft nicht"; fi
   done ;;
 logs) exec tail -f "$log" ;;
-*) echo "usage: $0 up|add|down|status|logs|needed" >&2; exit 2 ;;
+*) echo "usage: $0 up|add|stop|down|status|logs|needed" >&2; exit 2 ;;
 esac

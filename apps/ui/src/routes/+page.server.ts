@@ -79,10 +79,11 @@ export const load: PageServerLoad = async ({ url }) => {
         return { ...card(p), waitsFor: dep && dep.state !== 'COMPLETED' ? dep.title : null };
       }),
     done: done.slice(0, 3).map(card),
-    // Packages list: running ones open, waiting ones (backlog) and finished ones folded away.
+    // Packages list: running and help-needed ones open, waiting ones (backlog) and finished ones folded away.
     lanes: {
-      running: all.filter((p) => open(p) && active(p)).map(card),
-      backlog: all.filter((p) => open(p) && !active(p)).map(card),
+      // Packages that need a person stay visible on top, before the running ones.
+      now: [...human.filter((p) => !active(p)), ...busy].map(card),
+      backlog: all.filter((p) => open(p) && !active(p) && stageFor(p).kind !== 'human').map(card),
       ended: all
         .filter((p) => !open(p))
         .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime())

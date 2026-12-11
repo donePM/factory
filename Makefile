@@ -6,10 +6,10 @@ CLI := docker compose run --rm factory-worker factory
 BACKUP ?= backup-$(shell date +%Y%m%d-%H%M%S).sql
 
 .DEFAULT_GOAL := help
-.PHONY: help up worker ui fake down restart ps logs build migrate cli psql db-backup check setup-project
+.PHONY: help up worker worker-stop ui fake down restart ps logs build migrate cli psql db-backup check setup-project
 
 help: ## Zeigt diese Hilfe
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 HOST := scripts/host-worker.sh
 
@@ -19,6 +19,9 @@ up: ## Startet Postgres und Worker, auf dem Mac auch den Host-Worker für macos-
 
 worker: ## Startet einen weiteren Host-Worker für macos-Projekte (mehrfach aufrufbar, `make down` stoppt alle)
 	@$(HOST) add
+
+worker-stop: ## Stoppt den zuletzt gestarteten weiteren Host-Worker (N=2 für einen bestimmten)
+	@$(HOST) stop
 
 ui: ## Baut und startet die Web-UI und öffnet sie im Browser
 	$(COMPOSE) up -d --build factory-ui

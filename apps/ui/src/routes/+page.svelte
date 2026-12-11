@@ -45,11 +45,11 @@ const status = (p: { active: boolean; stage: string }) =>
   p.active ? t('list.running') : kind[p.stage] === 'end' ? t('list.ended') : t('list.waiting');
 </script>
 
-{#snippet tasks(list: typeof data.lanes.running)}
+{#snippet tasks(list: typeof data.lanes.now)}
   <ul class="tasks">
     {#each list as p (p.id)}
       <li>
-        <a href="/packages/{p.id}" class:live={p.active}>
+        <a href="/packages/{p.id}" class:live={p.active} class:hot={kind[p.stage] === 'human'}>
           <span class="proj">{p.project}</span>
           <span class="title">{p.title}</span>
           <span class="where">{label(p.stage)} · {status(p)} · {ago(p.since)}</span>
@@ -145,7 +145,7 @@ const status = (p: { active: boolean; stage: string }) =>
         <CollapsibleTrigger>{t('list.backlog')} <span class="badge">{data.lanes.backlog.length}</span></CollapsibleTrigger>
         <CollapsiblePanel>{@render tasks(data.lanes.backlog)}</CollapsiblePanel>
       </Collapsible>
-      {@render tasks(data.lanes.running)}
+      {@render tasks(data.lanes.now)}
       <Collapsible class="lane">
         <CollapsibleTrigger>{t('list.finished')} <span class="badge">{data.lanes.ended.length}</span></CollapsibleTrigger>
         <CollapsiblePanel>{@render tasks(data.lanes.ended)}</CollapsiblePanel>
@@ -157,7 +157,7 @@ const status = (p: { active: boolean; stage: string }) =>
             <tr><th>{t('track.task')}</th>{#each track as k (k)}<th title={hint(k)}>{label(k)}</th>{/each}<th>{t('track.state')}</th></tr>
           </thead>
           <tbody>
-            {#each [...data.lanes.running, ...data.lanes.backlog] as p (p.id)}
+            {#each [...data.lanes.now, ...data.lanes.backlog] as p (p.id)}
               <tr>
                 <td><a href="/packages/{p.id}"><span class="proj">{p.project}</span> {p.title}</a></td>
                 {#each track as k (k)}
@@ -290,11 +290,14 @@ const status = (p: { active: boolean; stage: string }) =>
 
   .list-h { margin: 1.6rem 0 0.6rem; }
   :global(.lane) { margin: 0.6rem 0; }
+  /* Folded lanes read as a bar, so the waiting and finished packages are easy to find. */
+  :global(.lane > [data-slot='collapsible-trigger']) { width: 100%; padding: 0.6rem 0.9rem; border: 1px dashed var(--line); border-radius: 10px; margin-bottom: 0.4rem; }
   .badge { margin-left: 0.4rem; padding: 0.05rem 0.55rem; border-radius: 999px; background: var(--line2); color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
   .tasks { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
   .tasks a { display: grid; grid-template-columns: auto 1fr auto; gap: 0.7rem; align-items: baseline; padding: 0.6rem 0.9rem; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; color: var(--text); text-decoration: none; }
   .tasks a:hover { border-color: var(--blue); }
   .tasks a.live { border-color: var(--blue); }
+  .tasks a.hot { border-color: var(--amber-line); background: var(--amber-bg); }
   .tasks .where { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
   .empty, .quiet { color: var(--muted); font-size: 0.9rem; margin: 0; }
   .proj { font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--line2); color: var(--muted); }
