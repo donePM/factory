@@ -38,7 +38,13 @@ export function policyFields(f: FormData): Obj {
   const pr = obj(policy.pr_and_integration);
   const budgets = obj(policy.budgets);
   const prs = text(f, 'max_open_factory_prs');
-  const attempts = text(f, 'max_implement_attempts');
+  // Number fields left empty keep the JSON value.
+  const nums = Object.fromEntries(
+    ['max_implement_attempts', 'max_security_rejections', 'max_review_rejections']
+      .map((k) => [k, text(f, k)])
+      .filter(([, v]) => v)
+      .map(([k, v]) => [k, Number(v)]),
+  );
   return {
     ...policy,
     pr_and_integration: {
@@ -46,7 +52,7 @@ export function policyFields(f: FormData): Obj {
       ...(prs ? { max_open_factory_prs: Number(prs) } : {}),
       auto_merge: { ...obj(pr.auto_merge), enabled: f.get('auto_merge') === 'on' },
     },
-    budgets: { ...budgets, ...(attempts ? { max_implement_attempts: Number(attempts) } : {}) },
+    budgets: { ...budgets, ...nums },
     tracker: {
       ...obj(policy.tracker),
       assignee: text(f, 'assignee'),
