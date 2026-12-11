@@ -1,5 +1,6 @@
-import { type Commands, type Policy, parseCommands, parsePolicy } from '@factory/core';
+import { type Commands, type Policy, parseCommands, parsePolicy, TERMINAL_STATES } from '@factory/core';
 import type { ExecutionTarget } from '../config.ts';
+import { HumanActionError } from './packages.ts';
 import type { Db } from './pool.ts';
 
 export type ProjectRow = {
@@ -111,4 +112,25 @@ export async function projectStatus(db: Db): Promise<ProjectStatus[]> {
        FROM projects p ORDER BY p.slug`,
   );
   return rows;
+}
+
+/** UI: a hidden project leaves the control room; workers claim nothing of it and ingest skips it. */
+export async function setProjectActive(db: Db, id: string, active: boolean): Promise<void> {
+  await db.query('UPDATE projects SET is_active = $2, updated_at = now() WHERE id = $1', [id, active]);
+}
+
+/**
+ * UI: deletes the project with its sources, tasks and history (ON DELETE CASCADE). Refused while a
+ * task is still open, so no worker loses its package mid-step. Worktrees go with housekeeping;
+ * artifacts and the bare repo stay (doc 10 §18).
+ */
+export async function deleteProject(db: Db, id: string): Promise<void> {
+  const { rows } = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM execution_packages
+      WHERE project_id = $1 AND state <> ALL($2::text[])`,
+    [id, TERMINAL_STATES],
+  );
+  const n = rows[0]?.n ?? 0;
+  if (n > 0) throw new HumanActionError(`project still has ${n} open task(s); finish or cancel them first`);
+  await db.query('DELETE FROM projects WHERE id = $1', [id]);
 }

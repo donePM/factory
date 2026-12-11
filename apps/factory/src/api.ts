@@ -43,11 +43,13 @@ export {
 } from './db/packages.ts';
 export { createPool } from './db/pool.ts';
 export {
+  deleteProject,
   findProject,
   listProjects,
   type ProjectRow,
   type ProjectStatus,
   projectStatus,
+  setProjectActive,
   updateProject,
 } from './db/projects.ts';
 export { listReviews, type ReviewRow } from './db/reviews.ts';

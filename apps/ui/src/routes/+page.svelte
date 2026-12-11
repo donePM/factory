@@ -83,6 +83,9 @@ const status = (p: { active: boolean; stage: string }) =>
       {/each}
     </SegmentedControl>
     {#if data.filter.project}<a class="settings" href="/projects/{data.filter.project}">{t('home.settings')} →</a>{/if}
+    {#if data.hidden.length}
+      <small class="hidden">{t('home.hidden')} {#each data.hidden as h, i (h)}{i ? ', ' : ''}<a href="/projects/{h}">{h}</a>{/each}</small>
+    {/if}
   </span>
   <SegmentedControl aria-label="View" value={data.filter.view} onValueChange={(v) => go({ view: v ?? 'flow' })}>
     <SegmentedControlIndicator />
@@ -230,6 +233,7 @@ const status = (p: { active: boolean; stage: string }) =>
 </div>
 
 <style>
+  .hidden { color: var(--muted); }
   h2 { font-size: 1.15rem; margin: 0 0 0.8rem; }
   h3 { font-size: 1rem; margin: 0; }
   .kpis { list-style: none; padding: 0; margin: 0.5rem 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; }

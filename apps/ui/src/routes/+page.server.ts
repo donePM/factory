@@ -16,7 +16,9 @@ export const load: PageServerLoad = async ({ url }) => {
   const view = url.searchParams.get('view') === 'track' ? 'track' : 'flow';
   const slugs = Object.fromEntries(projects.map((p) => [p.id, p.slug]));
   const now = Date.now();
-  const everything = await listPackages(db());
+  // Hidden projects stay out of the control room unless picked by link.
+  const shownIds = new Set(projects.filter((p) => p.is_active || p.id === project?.id).map((p) => p.id));
+  const everything = (await listPackages(db())).filter((p) => shownIds.has(p.project_id));
   const all = (project ? everything.filter((p) => p.project_id === project.id) : everything).reverse();
   const byId = new Map(everything.map((p) => [p.id, p]));
   const active = (p: PackageRow) => !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
@@ -47,10 +49,13 @@ export const load: PageServerLoad = async ({ url }) => {
     .sort((a, b) => (b.completed_at?.getTime() ?? 0) - (a.completed_at?.getTime() ?? 0));
 
   return {
-    projects: projects.map((p) => ({
-      slug: p.slug,
-      open: everything.filter((e) => e.project_id === p.id && open(e)).length,
-    })),
+    hidden: projects.filter((p) => !p.is_active).map((p) => p.slug),
+    projects: projects
+      .filter((p) => shownIds.has(p.id))
+      .map((p) => ({
+        slug: p.slug,
+        open: everything.filter((e) => e.project_id === p.id && open(e)).length,
+      })),
     filter: { project: project?.slug ?? '', stage: stage?.key ?? '', view },
     flow: FLOW.map((f) => ({ key: f.key, kind: f.kind })),
     main: MAIN,

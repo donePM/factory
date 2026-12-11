@@ -23,7 +23,7 @@ export async function ingestOnce(deps: WorkerDeps): Promise<void> {
   const projects = new Map((await listProjects(deps.pool)).map((p) => [p.id, hydrateProject(p)]));
   for (const source of await listSources(deps.pool)) {
     const project = projects.get(source.project_id);
-    if (!source.is_enabled || source.source_type === 'manual' || !project) continue;
+    if (!source.is_enabled || source.source_type === 'manual' || !project?.is_active) continue;
     try {
       const res = await fetchSource(deps, project, source);
       if (!res) continue;
