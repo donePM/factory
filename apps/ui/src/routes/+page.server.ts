@@ -8,11 +8,6 @@ const MAIN = FLOW.filter((f) => f.kind === 'main').map((f) => f.key);
 export const load: PageServerLoad = async ({ url }) => {
   const projects = await listProjects(db());
   const project = projects.find((p) => p.slug === url.searchParams.get('project'));
-  // Old links filter by state; they map onto the stage that holds the state.
-  const legacy = FLOW.find((f) =>
-    (f.states as readonly string[]).includes(url.searchParams.get('state') ?? ''),
-  );
-  const stage = FLOW.find((f) => f.key === url.searchParams.get('stage')) ?? legacy;
   const view = url.searchParams.get('view') === 'track' ? 'track' : 'flow';
   const slugs = Object.fromEntries(projects.map((p) => [p.id, p.slug]));
   const now = Date.now();
@@ -40,10 +35,6 @@ export const load: PageServerLoad = async ({ url }) => {
     since: p.updated_at,
   });
 
-  // Without a chosen stage: everything still in progress, plus the last few finished ones.
-  const shown = stage
-    ? all.filter((p) => key(p) === stage.key)
-    : [...all.filter(open), ...all.filter((p) => !open(p)).slice(0, 5)];
   const dataDir = process.env.FACTORY_DATA_DIR;
   const human = all.filter((p) => stageFor(p).kind === 'human');
   const busy = all.filter(active);
@@ -59,7 +50,7 @@ export const load: PageServerLoad = async ({ url }) => {
         slug: p.slug,
         open: everything.filter((e) => e.project_id === p.id && open(e)).length,
       })),
-    filter: { project: project?.slug ?? '', stage: stage?.key ?? '', view },
+    filter: { project: project?.slug ?? '', view },
     flow: FLOW.map((f) => ({ key: f.key, kind: f.kind })),
     main: MAIN,
     counts,
@@ -88,6 +79,15 @@ export const load: PageServerLoad = async ({ url }) => {
         return { ...card(p), waitsFor: dep && dep.state !== 'COMPLETED' ? dep.title : null };
       }),
     done: done.slice(0, 3).map(card),
-    packages: shown.slice(0, 50).map(card),
+    // Packages list: running ones open, waiting ones (backlog) and finished ones folded away.
+    lanes: {
+      running: all.filter((p) => open(p) && active(p)).map(card),
+      backlog: all.filter((p) => open(p) && !active(p)).map(card),
+      ended: all
+        .filter((p) => !open(p))
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime())
+        .slice(0, 100)
+        .map(card),
+    },
   };
 };

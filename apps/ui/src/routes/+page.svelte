@@ -1,4 +1,5 @@
 <script lang="ts">
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
 import {
   SegmentedControl,
   SegmentedControlIndicator,
@@ -33,7 +34,6 @@ const href = (over: Partial<typeof data.filter>) => {
   if (q.get('view') === 'flow') q.delete('view');
   return `?${q}`;
 };
-const pick = (k: string) => href({ stage: data.filter.stage === k ? '' : k });
 const dot = (stage: string, col: string) => {
   const at = track.indexOf(stage);
   const i = track.indexOf(col);
@@ -45,21 +45,35 @@ const status = (p: { active: boolean; stage: string }) =>
   p.active ? t('list.running') : kind[p.stage] === 'end' ? t('list.ended') : t('list.waiting');
 </script>
 
+{#snippet tasks(list: typeof data.lanes.running)}
+  <ul class="tasks">
+    {#each list as p (p.id)}
+      <li>
+        <a href="/packages/{p.id}" class:live={p.active}>
+          <span class="proj">{p.project}</span>
+          <span class="title">{p.title}</span>
+          <span class="where">{label(p.stage)} · {status(p)} · {ago(p.since)}</span>
+        </a>
+      </li>
+    {:else}
+      <li class="empty">{t('list.empty')}</li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#snippet station(k: string, n: string, row: number, cls = '')}
-  <a
+  <div
     class="st {cls}"
-    class:on={data.filter.stage === k}
     class:busy={data.running[k]}
     class:hot={kind[k] === 'human' && data.counts[k] > 0}
     style:grid-row={row}
-    href={pick(k)}
     aria-label="{label(k)}: {data.counts[k]}"
   >
     <span class="name">{n}{label(k)}</span>
     <small>{hint(k)}</small>
     <span class="count">{data.counts[k]}</span>
     {#if data.running[k]}<span class="pulse" title={t('flow.running')}></span>{/if}
-  </a>
+  </div>
 {/snippet}
 
 <ul class="kpis">
@@ -96,9 +110,9 @@ const status = (p: { active: boolean; stage: string }) =>
   <div>
     {#if data.filter.view === 'flow'}
       <section class="panel" aria-labelledby="flow-h">
-        <div class="head"><h2 id="flow-h">{t('flow.title')}</h2><span>{t('flow.click')}</span></div>
+        <h2 id="flow-h">{t('flow.title')}</h2>
         <div class="scroll">
-          <div class="diagram" data-sveltekit-reset="false">
+          <div class="diagram">
             {#each data.main as k, i (k)}{@render station(k, `${i + 1} · `, i + 1, 'main')}{/each}
             {@render station('done', '✓ ', data.main.length + 1, 'main end done')}
 
@@ -126,23 +140,16 @@ const status = (p: { active: boolean; stage: string }) =>
         </div>
       </section>
 
-      <h2 class="list-h">
-        {data.filter.stage ? label(data.filter.stage) : t('list.inProgress')}
-        {#if data.filter.stage}<a href={href({ stage: '' })} data-sveltekit-reset="false">{t('list.showAll')}</a>{/if}
-      </h2>
-      <ul class="tasks">
-        {#each data.packages as p (p.id)}
-          <li>
-            <a href="/packages/{p.id}" class:live={p.active}>
-              <span class="proj">{p.project}</span>
-              <span class="title">{p.title}</span>
-              <span class="where">{label(p.stage)} · {status(p)} · {ago(p.since)}</span>
-            </a>
-          </li>
-        {:else}
-          <li class="empty">{t('list.empty')}</li>
-        {/each}
-      </ul>
+      <h2 class="list-h">{t('list.packages')}</h2>
+      <Collapsible class="lane">
+        <CollapsibleTrigger>{t('list.backlog')} <span class="badge">{data.lanes.backlog.length}</span></CollapsibleTrigger>
+        <CollapsiblePanel>{@render tasks(data.lanes.backlog)}</CollapsiblePanel>
+      </Collapsible>
+      {@render tasks(data.lanes.running)}
+      <Collapsible class="lane">
+        <CollapsibleTrigger>{t('list.finished')} <span class="badge">{data.lanes.ended.length}</span></CollapsibleTrigger>
+        <CollapsiblePanel>{@render tasks(data.lanes.ended)}</CollapsiblePanel>
+      </Collapsible>
     {:else}
       <section class="panel">
         <table class="track">
@@ -150,7 +157,7 @@ const status = (p: { active: boolean; stage: string }) =>
             <tr><th>{t('track.task')}</th>{#each track as k (k)}<th title={hint(k)}>{label(k)}</th>{/each}<th>{t('track.state')}</th></tr>
           </thead>
           <tbody>
-            {#each data.packages as p (p.id)}
+            {#each [...data.lanes.running, ...data.lanes.backlog] as p (p.id)}
               <tr>
                 <td><a href="/packages/{p.id}"><span class="proj">{p.project}</span> {p.title}</a></td>
                 {#each track as k (k)}
@@ -251,14 +258,11 @@ const status = (p: { active: boolean; stage: string }) =>
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 1.5rem; align-items: start; }
   @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
   .panel { background: var(--panel); border: 1px solid var(--line2); border-radius: 16px; padding: 1.4rem 1.2rem; }
-  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
-  .head span { color: var(--muted); font-size: 0.85rem; }
   .scroll { overflow-x: auto; }
 
   /* The diagram: rework loop | main path | edge labels | side branches. */
   .diagram { display: grid; grid-template-columns: 4.5rem minmax(13rem, 15rem) 6.5rem minmax(12rem, 14rem); grid-auto-rows: minmax(4.6rem, auto); row-gap: 2.2rem; min-width: 38rem; padding: 0.6rem 0; }
   .st { position: relative; grid-column: 2; display: grid; grid-template-columns: 1fr auto; column-gap: 0.6rem; align-content: center; padding: 0.7rem 0.9rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; color: var(--text); text-decoration: none; box-sizing: border-box; min-width: 0; }
-  .st:hover { border-color: var(--blue); }
   .st .name { font-weight: 600; hyphens: auto; overflow-wrap: anywhere; }
   .st small { grid-column: 1; color: var(--muted); font-size: 0.78rem; line-height: 1.3; }
   .st .count { grid-column: 2; grid-row: 1 / 3; align-self: center; min-width: 2rem; text-align: center; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -266,7 +270,6 @@ const status = (p: { active: boolean; stage: string }) =>
   .st.main:not(.end)::after { content: '↓'; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); height: 2.2rem; display: grid; place-items: center; color: var(--faint); font-size: 1.1rem; }
   .st.busy { border-color: var(--blue); background: var(--blue-tint); }
   .st.busy .count { border-color: var(--blue); color: var(--blue-text); }
-  .st.on { box-shadow: 0 0 0 2px var(--blue); }
   .st.human { grid-column: 4; border-style: dashed; border-color: var(--amber-line); }
   .st.hot { border-style: solid; border-color: var(--amber); background: var(--amber-bg); }
   .st.hot .count { border-color: var(--amber); color: var(--amber); }
@@ -285,8 +288,9 @@ const status = (p: { active: boolean; stage: string }) =>
   .loop::before { content: '▸'; position: absolute; top: -0.8rem; right: -0.45rem; color: var(--blue); }
   .loop span { position: absolute; top: 50%; left: -0.1rem; transform: translate(-50%, -50%) rotate(-90deg); white-space: nowrap; background: var(--panel); padding: 0 0.4rem; color: var(--blue-text); font-size: 0.8rem; }
 
-  .list-h { margin: 1.6rem 0 0.6rem; display: flex; gap: 0.8rem; align-items: baseline; }
-  .list-h a { font: 400 0.85rem Inter, sans-serif; }
+  .list-h { margin: 1.6rem 0 0.6rem; }
+  :global(.lane) { margin: 0.6rem 0; }
+  .badge { margin-left: 0.4rem; padding: 0.05rem 0.55rem; border-radius: 999px; background: var(--line2); color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
   .tasks { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
   .tasks a { display: grid; grid-template-columns: auto 1fr auto; gap: 0.7rem; align-items: baseline; padding: 0.6rem 0.9rem; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; color: var(--text); text-decoration: none; }
   .tasks a:hover { border-color: var(--blue); }
