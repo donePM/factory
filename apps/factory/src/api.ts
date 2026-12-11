@@ -27,6 +27,8 @@ export {
 export {
   approvePackage,
   cancelPackage,
+  markMerged,
+  mergePackage,
   parseSlices,
   rescopePackage,
   resetPackage,

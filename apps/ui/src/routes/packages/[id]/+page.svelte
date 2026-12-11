@@ -27,16 +27,17 @@ const escalation = $derived(
   pkg.escalation_context_json as { last?: { log_path?: string; log_tail?: string } } | null,
 );
 
-type Choice = 'retry' | 'reset' | 'abort';
+type Choice = 'retry' | 'merge' | 'merged' | 'reset' | 'abort';
 let choice = $state<Choice>('retry');
 const REDO = ['READY', 'IMPLEMENTING'] as const;
 let redo = $state<(typeof REDO)[number]>('READY');
 let done = $state<Choice | 'approve' | null>(null);
-const OPTIONS: { key: Choice; tag?: Key }[] = [
+const OPTIONS: { key: Choice; tag?: Key }[] = $derived([
   { key: 'retry', tag: 'pkg.recommended' },
+  ...(pkg.branch_name ? [{ key: 'merge' as const }, { key: 'merged' as const }] : []),
   { key: 'reset' },
   { key: 'abort', tag: 'pkg.final' },
-];
+]);
 
 onMount(() => {
   const i = setInterval(invalidateAll, 3000);
@@ -136,7 +137,9 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
         </RadioGroup>
         <form method="POST" action="?/{choice}" use:enhance={after(choice)} class="stack">
           {#if choice === 'reset'}<input type="hidden" name="to" value="READY" />{/if}
-          {#if choice === 'abort'}
+          {#if choice === 'merge' || choice === 'merged'}
+            <!-- no note: the AI does not run again -->
+          {:else if choice === 'abort'}
             {#if data.dependents.length}
               <p class="warn">{t('pkg.dependents', { n: data.dependents.length, titles: data.dependents.join(', ') })}</p>
             {/if}
@@ -170,6 +173,13 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
           <p class="muted small">{clock(data.live.at)}</p>
         {/if}
       </section>
+      {#if pkg.state === 'CANCELLED'}
+        <section class="card">
+          <h2>{t('pkg.merged')}</h2>
+          <p class="muted">{t('pkg.merged.hint')}</p>
+          <form method="POST" action="?/merged" use:enhance={after('merged')}><Button type="submit">{t('pkg.confirm.merged')}</Button></form>
+        </section>
+      {/if}
     {/if}
 
     {#if data.findings.length && !ended}

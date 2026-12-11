@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assertTransition,
+  canMarkMerged,
   canReset,
   canTransition,
   IllegalTransitionError,
@@ -49,6 +50,14 @@ describe('state machine', () => {
   it('lets a human resume an escalation after a manual fix', () => {
     expect(canTransition('ESCALATED', 'VERIFYING_LOCAL')).toBe(true);
     expect(canTransition('ESCALATED', 'SECURITY_REVIEW')).toBe(false);
+  });
+
+  it('lets a human merge an escalation or mark a cancelled package as merged', () => {
+    expect(canTransition('ESCALATED', 'AWAITING_INTEGRATION')).toBe(true);
+    expect(canMarkMerged('CANCELLED', 'COMPLETED')).toBe(true);
+    expect(canMarkMerged('ESCALATED', 'COMPLETED')).toBe(true);
+    expect(canMarkMerged('FAILED', 'COMPLETED')).toBe(false);
+    expect(canMarkMerged('CANCELLED', 'READY')).toBe(false);
   });
 
   it('never leaves a terminal state', () => {

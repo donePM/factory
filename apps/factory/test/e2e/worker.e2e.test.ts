@@ -7,6 +7,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   approvePackage,
   cancelPackage,
+  markMerged,
+  mergePackage,
   rescopePackage,
   resetPackage,
   resumeAfterFix,
@@ -168,6 +170,53 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       summary: 'try a smaller change',
     });
     expect(deps.runner.calls[3]?.attempt).toBe(1);
+  });
+
+  it('4b: "just merge" takes an escalated package straight to integration', async () => {
+    env = await setupProject(pool);
+    let green = false;
+    const stub: typeof fetch = async (url) =>
+      String(url).includes('/check-runs?')
+        ? Response.json(
+            green
+              ? GREEN
+              : { check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'failure' }] },
+          )
+        : Response.json({});
+    const deps = {
+      ...workerDeps(pool, env.dataDir, () => ({ files: { 'src/app.txt': 'done\n' } })),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Red CI');
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('ESCALATED');
+    const coderRuns = deps.runner.calls.length;
+
+    green = true;
+    expect((await mergePackage(pool, pkg.id, 'cli:test')).state).toBe('AWAITING_INTEGRATION');
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect(deps.runner.calls).toHaveLength(coderRuns);
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('done');
+  });
+
+  it('4c: a cancelled package merged by hand can be marked done, so its dependent starts', async () => {
+    env = await setupProject(pool);
+    const deps = workerDeps(pool, env.dataDir);
+    const first = await addItem(pool, env.project, 'First', fileBlock('src/a.txt', 'a\n'));
+    const next = await addItem(pool, env.project, 'Next', fileBlock('src/b.txt', 'b\n'));
+    await pool.query('UPDATE execution_packages SET depends_on_package_id = $1 WHERE id = $2', [
+      first.id,
+      next.id,
+    ]);
+    await cancelPackage(pool, first.id, 'cli:test');
+    await drain(deps);
+    expect(await stateOf(pool, next.id)).toBe('READY');
+
+    expect((await markMerged(pool, first.id, 'cli:test')).state).toBe('COMPLETED');
+    await drain(deps);
+    expect(await stateOf(pool, next.id)).toBe('COMPLETED');
+    await expect(markMerged(pool, next.id, 'cli:test')).rejects.toThrow(/expected one of/);
   });
 
   it('5: waits for approval on protected paths, then merges', async () => {
