@@ -52,6 +52,9 @@ describe('worker config', () => {
     expect(loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'cloud' }).executionTargets).toEqual([
       'cloud',
     ]);
+    expect(loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'macos' }).executionTargets).toEqual([
+      'macos',
+    ]);
     expect(() => loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'aws' })).toThrow();
   });
 });
