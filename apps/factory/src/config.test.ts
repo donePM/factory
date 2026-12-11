@@ -52,9 +52,25 @@ describe('worker config', () => {
     expect(loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'cloud' }).executionTargets).toEqual([
       'cloud',
     ]);
-    expect(loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'macos' }).executionTargets).toEqual([
-      'macos',
-    ]);
+    expect(
+      loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'macos', WORKER_SANDBOX: 'seatbelt' })
+        .executionTargets,
+    ).toEqual(['macos']);
     expect(() => loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'aws' })).toThrow();
+  });
+
+  it('runs macos projects only under seatbelt, which hides the host secrets and the key', () => {
+    expect(loadWorkerConfig(base).sandbox).toBeUndefined();
+    expect(() => loadWorkerConfig({ ...base, WORKER_EXECUTION_TARGETS: 'macos' })).toThrow(/WORKER_SANDBOX/);
+    const cfg = loadWorkerConfig({
+      ...base,
+      HOME: '/Users/u',
+      WORKER_EXECUTION_TARGETS: 'macos',
+      WORKER_SANDBOX: 'seatbelt',
+      GITHUB_APP_ID: '1',
+      GITHUB_APP_PRIVATE_KEY_PATH: '/k/app.pem',
+    });
+    expect(cfg.sandbox?.home).toBe('/Users/u');
+    expect(cfg.sandbox?.denyRead).toEqual(expect.arrayContaining(['/Users/u/.ssh', '/k/app.pem']));
   });
 });

@@ -11,8 +11,11 @@ BACKUP ?= backup-$(shell date +%Y%m%d-%H%M%S).sql
 help: ## Zeigt diese Hilfe
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: ## Startet Postgres und Worker
-	docker compose up -d postgres factory-worker
+HOST := scripts/host-worker.sh
+
+up: ## Startet Postgres und Worker, auf dem Mac auch den Host-Worker für macos-Projekte
+	docker compose up -d --wait postgres factory-worker
+	@if $(HOST) needed; then $(HOST) up; fi
 
 ui: ## Baut und startet die Web-UI (http://127.0.0.1:8080)
 	$(COMPOSE) up -d --build factory-ui
@@ -20,17 +23,20 @@ ui: ## Baut und startet die Web-UI (http://127.0.0.1:8080)
 fake: ## Startet den Worker mit Fake-Runner und 10 s Ingest-Intervall
 	FACTORY_RUNNER=fake INGEST_INTERVAL_SECONDS=10 docker compose up -d postgres factory-worker
 
-down: ## Stoppt alle Container inklusive UI, die Daten bleiben
+down: ## Stoppt Host-Worker und alle Container inklusive UI, die Daten bleiben
+	@$(HOST) down
 	$(COMPOSE) down
 
-restart: ## Startet den Worker neu
+restart: ## Startet den Worker neu (und den Host-Worker, falls er läuft)
 	docker compose restart factory-worker
+	@if $(HOST) status | grep -q 'läuft (' ; then $(HOST) down && $(HOST) up; fi
 
-ps: ## Zeigt alle Container inklusive UI
+ps: ## Zeigt alle Container inklusive UI und den Host-Worker
 	$(COMPOSE) ps
+	@$(HOST) status
 
-logs: ## Folgt den Worker-Logs (S=<dienst> für einen anderen Dienst)
-	docker compose logs -f $(or $(S),factory-worker)
+logs: ## Folgt den Worker-Logs (S=<dienst> für einen anderen Dienst, S=host für den Host-Worker)
+	@if [ "$(S)" = host ]; then $(HOST) logs; else docker compose logs -f $(or $(S),factory-worker); fi
 
 build: ## Baut Worker- und UI-Image neu
 	$(COMPOSE) build factory-worker factory-ui

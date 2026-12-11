@@ -66,6 +66,7 @@ export function workerDeps(
       workerId: 'w1',
       runner: 'fake',
       model: undefined,
+      sandbox: undefined,
       pollSeconds: 0.05,
       leaseSeconds: 60,
       heartbeatSeconds: 0.2,

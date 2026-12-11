@@ -1,5 +1,7 @@
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import type { Seatbelt } from './runner/seatbelt.ts';
 
 export const EXECUTION_TARGETS = ['local', 'hybrid', 'cloud', 'macos'] as const;
 export type ExecutionTarget = (typeof EXECUTION_TARGETS)[number];
@@ -36,6 +38,12 @@ const WorkerEnvSchema = z
       .default('local,hybrid')
       .transform((v) => v.split(',').map((t) => t.trim()))
       .pipe(z.array(z.enum(EXECUTION_TARGETS)).min(1)),
+    // doc 11 §2: on the Mac host the container is gone, Seatbelt isolates the agent and the commands.
+    WORKER_SANDBOX: z.enum(['none', 'seatbelt']).default('none'),
+    HOME: z.string().startsWith('/').optional(),
+  })
+  .refine((e) => !e.WORKER_EXECUTION_TARGETS.includes('macos') || e.WORKER_SANDBOX === 'seatbelt', {
+    message: 'WORKER_EXECUTION_TARGETS=macos needs WORKER_SANDBOX=seatbelt',
   })
   .refine((e) => !e.GITHUB_APP_ID === !e.GITHUB_APP_PRIVATE_KEY_PATH, {
     message: 'GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH go together',
@@ -66,7 +74,11 @@ export type WorkerConfig = {
   jira: { baseUrl: string; email: string; apiToken: string } | undefined;
   ingestSeconds: number;
   executionTargets: ExecutionTarget[];
+  sandbox: Seatbelt | undefined;
 };
+
+// The factory checkout holds .env; the sandbox must not read it.
+const FACTORY_ROOT = fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, '');
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   // Compose passes unset optional variables (`WORKER_ID: ${WORKER_ID:-}`) as empty strings.
@@ -93,6 +105,18 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
         : undefined,
     ingestSeconds: e.INGEST_INTERVAL_SECONDS,
     executionTargets: e.WORKER_EXECUTION_TARGETS,
+    sandbox:
+      e.WORKER_SANDBOX === 'seatbelt'
+        ? seatbelt(e.HOME ?? homedir(), e.GITHUB_APP_PRIVATE_KEY_PATH)
+        : undefined,
+  };
+}
+
+function seatbelt(home: string, keyPath: string | undefined): Seatbelt {
+  const secrets = ['.ssh', '.aws', '.gnupg', '.config', '.netrc', '.docker', 'Library/Keychains'];
+  return {
+    home,
+    denyRead: [...secrets.map((s) => `${home}/${s}`), FACTORY_ROOT, ...(keyPath ? [keyPath] : [])],
   };
 }
 

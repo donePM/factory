@@ -1,6 +1,8 @@
+import { realpath } from 'node:fs/promises';
 import { type Commands, VERIFY_STEPS, type VerifyStep } from '@factory/core';
 import { runGroup } from '../proc.ts';
 import { sandboxEnv } from '../runner/env.ts';
+import { type Seatbelt, seatbeltProfile } from '../runner/seatbelt.ts';
 import { writeArtifact } from './artifacts.ts';
 
 export type VerifyResult =
@@ -10,21 +12,41 @@ export type VerifyResult =
 /**
  * Runs the configured commands_json steps in order, stopping at the first failure. Commands run in
  * the worktree with the sandbox env (no DATABASE_URL, no credentials) and in their own process group.
+ * On the Mac host they also run under Seatbelt (doc 11 §2); only the setup step gets the network.
  */
 export async function runVerify(
   commands: Commands,
-  opts: { cwd: string; signal: AbortSignal; dataDir: string; packageId: string; label: string },
+  opts: {
+    cwd: string;
+    signal: AbortSignal;
+    dataDir: string;
+    packageId: string;
+    label: string;
+    sandbox: Seatbelt | undefined;
+  },
 ): Promise<VerifyResult> {
   for (const step of VERIFY_STEPS) {
     const cmd = commands[step];
     if (!cmd) continue;
-    const res = await runGroup(cmd, [], {
+    const run = {
       cwd: opts.cwd,
       env: sandboxEnv({ agentAuth: false }),
       timeoutMs: commands.step_timeout_seconds * 1000,
       signal: opts.signal,
-      shell: true,
-    });
+    };
+    const res = opts.sandbox
+      ? await runGroup(
+          'sandbox-exec',
+          [
+            '-p',
+            seatbeltProfile(opts.sandbox, await realpath(opts.cwd), step === 'setup'),
+            '/bin/sh',
+            '-c',
+            cmd,
+          ],
+          run,
+        )
+      : await runGroup(cmd, [], { ...run, shell: true });
     if (res.exitCode === 0 && !res.timedOut && !res.cancelled) continue;
     const why = res.timedOut
       ? `timed out after ${commands.step_timeout_seconds}s`

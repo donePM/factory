@@ -285,7 +285,7 @@ program
           pool,
           cfg,
           log,
-          runner: createRunner(cfg.runner, cfg.model ? { model: cfg.model } : {}),
+          runner: createRunner(cfg.runner, { model: cfg.model, sandbox: cfg.sandbox }),
           ...(githubToken ? { github: { token: githubToken } } : {}),
           ...(cfg.jira ? { jira: cfg.jira } : {}),
         },
