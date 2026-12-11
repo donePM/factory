@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReviewerOutput, SecurityOutput } from '@factory/core';
 import type pg from 'pg';
@@ -112,6 +113,22 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       verify: 1,
     });
     expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
+  });
+
+  it('2b: checks the branch again when the agent changes nothing after a flaky check', async () => {
+    const flag = join(await mkdtemp(join(tmpdir(), 'flaky-')), 'ran');
+    env = await setupProject(pool, { commands: { test: `test -f ${flag} || { touch ${flag}; exit 1; }` } });
+    const deps = workerDeps(pool, env.dataDir, (input) => ({
+      files: input.attempt === 1 ? { 'src/app.txt': 'done\n' } : {},
+    }));
+    const pkg = await addItem(pool, env.project, 'Change app');
+    await drain(deps);
+
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect(deps.runner.calls).toHaveLength(2);
+    const t = (await listTransitions(pool, pkg.id)).find((x) => x.reason_code === 'NO_CHANGES');
+    expect(t?.to_state).toBe('VERIFYING_LOCAL');
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('done');
   });
 
   it('3: resolves a rebase conflict with the conflict context', async () => {
