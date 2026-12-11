@@ -12,11 +12,13 @@ export type CiState =
   | { state: 'failed'; failed: CheckRun[] };
 
 const OK = new Set(['success', 'neutral', 'skipped']);
+// GitHub cancels a job itself when no runner takes it; that says nothing about the code, so wait for a re-run.
+const open = (r: CheckRun) => r.status !== 'completed' || r.conclusion === 'cancelled';
 
-/** CI of a commit: a failed run decides at once, else any open run keeps it pending. */
+/** CI of a commit: a failed run decides at once, else any open or cancelled run keeps it pending. */
 export function ciState(runs: readonly CheckRun[]): CiState {
-  const failed = runs.filter((r) => r.status === 'completed' && !OK.has(r.conclusion ?? ''));
+  const failed = runs.filter((r) => !open(r) && !OK.has(r.conclusion ?? ''));
   if (failed.length > 0) return { state: 'failed', failed };
   if (runs.length === 0) return { state: 'none', failed: [] };
-  return { state: runs.some((r) => r.status !== 'completed') ? 'pending' : 'passed', failed: [] };
+  return { state: runs.some(open) ? 'pending' : 'passed', failed: [] };
 }

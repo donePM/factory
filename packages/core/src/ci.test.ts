@@ -17,5 +17,6 @@ describe('ciState', () => {
     const ci = ciState([run('test', 'completed', 'failure'), run('lint', 'queued')]);
     expect(ci).toMatchObject({ state: 'failed', failed: [{ name: 'test' }] });
     expect(ciState([run('x', 'completed', 'timed_out')]).state).toBe('failed');
+    expect(ciState([run('test', 'completed', 'cancelled')]).state).toBe('pending');
   });
 });
