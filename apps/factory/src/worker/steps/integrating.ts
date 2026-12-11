@@ -1,21 +1,32 @@
-import { bump, decideMerge, exhaustedBudget } from '@factory/core';
+import { bump, ciState, decideMerge, exhaustedBudget } from '@factory/core';
 import { acquireBranchLock, releaseBranchLock } from '../../db/locks.ts';
 import { enqueue, openFactoryPrs } from '../../db/outbox.ts';
-import { counters, defer, getPackage, listTransitions, transition } from '../../db/packages.ts';
+import {
+  counters,
+  defer,
+  getPackage,
+  listTransitions,
+  type PackageRow,
+  transition,
+} from '../../db/packages.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
-import { parseGithubRepo } from '../../egress/github.ts';
+import { githubClient, parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { git } from '../../git/exec.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
 import { diffStat, removeWorktree } from '../../git/worktree.ts';
+import { tail } from '../artifacts.ts';
 import { runVerify } from '../commands.ts';
-import { checkAborted, type Step } from '../context.ts';
+import { checkAborted, type Step, type StepContext } from '../context.ts';
 import { enterImplementing } from '../reloop.ts';
 import { trackDone } from '../tracker.ts';
 import { openWorkspace, remoteGit, withWorktreeLock } from '../workspace.ts';
 import { PR_LIMIT_WAIT_FACTOR } from './ready.ts';
 
 const TARGET_MOVED_RETRY_SECONDS = 30;
+/** A CI run longer than this counts as hung: the package escalates and frees the target. */
+const CI_TIMEOUT_MINUTES = 60;
+const CI_LOG_LINES = 80;
 /** PR limit: wait a few poll intervals (60 s by default) before trying to open the PR again. */
 
 /**
@@ -139,6 +150,10 @@ export const integrating: Step = async (ctx, pkg) => {
     return null;
   }
 
+  if (repo && head) {
+    const ci = await awaitCi(ctx, pkg, repo, head);
+    if (ci !== 'green') return ci;
+  }
   const push = await ffPush(wt, target, await remoteGit(ctx));
   if (!push.ok) {
     // Someone pushed to the target since our fetch (decision 14): one free retry, then it counts as a rebase.
@@ -223,6 +238,76 @@ export const integrating: Step = async (ctx, pkg) => {
   );
   return null;
 };
+
+/**
+ * CI on the pushed head before the target moves: wait while it runs, back to IMPLEMENTING with the
+ * failed jobs' log tails when it fails. No check run at all: wait once (GitHub may not have seen the
+ * push yet), then merge as before.
+ */
+async function awaitCi(
+  ctx: StepContext,
+  pkg: PackageRow,
+  repo: string,
+  head: string,
+): Promise<'green' | PackageRow | null> {
+  const { cfg, pool } = ctx;
+  if (!ctx.github) return 'green';
+  const gh = githubClient(ctx.github);
+  const ci = ciState(await gh.checkRuns(repo, head));
+  if (ci.state === 'passed') return 'green';
+  if (ci.state === 'failed') {
+    const logs = await Promise.all(
+      ci.failed.map(async (r) => {
+        const log = r.job ? await gh.jobLog(repo, r.job).catch(() => '') : '';
+        // Actions prefixes every line with a timestamp; the coder needs only the text.
+        const text = tail(log.replace(/^\S+Z /gm, '').trimEnd(), CI_LOG_LINES);
+        return `## ${r.name}: ${r.title ?? r.conclusion}${text ? `\n\n${text}` : ''}`;
+      }),
+    );
+    await releaseBranchLock(pool, pkg.id);
+    return enterImplementing(
+      ctx,
+      pkg,
+      {
+        reason_code: 'CI_FAILED',
+        summary: `CI failed on ${head.slice(0, 12)}: ${ci.failed.map((r) => r.name).join(', ')}`,
+        log_tail: logs.join('\n\n'),
+      },
+      { failed: 'verify' },
+    );
+  }
+  const last = (await listTransitions(pool, pkg.id)).at(-1);
+  const waiting = last?.reason_code === 'CI_PENDING' && last.context_payload_json.commit === head;
+  if (!waiting) {
+    await transition(pool, {
+      pkg,
+      to: 'INTEGRATING',
+      workerId: cfg.workerId,
+      reasonCode: 'CI_PENDING',
+      summary: `waiting for CI on ${head.slice(0, 12)}`,
+      context: { commit: head },
+      deferSeconds: cfg.waitSeconds,
+    });
+    return null;
+  }
+  // shortcut: a repo without any check run merges after one wait, a CI that registers later than that is missed.
+  if (ci.state === 'none') return 'green';
+  if (Date.now() - last.created_at.getTime() > CI_TIMEOUT_MINUTES * 60_000) {
+    await releaseBranchLock(pool, pkg.id);
+    await transition(pool, {
+      pkg,
+      to: 'ESCALATED',
+      workerId: cfg.workerId,
+      reasonCode: 'CI_TIMEOUT',
+      summary: `CI on ${head.slice(0, 12)} still running after ${CI_TIMEOUT_MINUTES} minutes`,
+      context: { commit: head },
+    });
+    return null;
+  }
+  // Repeated waits only move available_at: one CI_PENDING row in the history, not one per poll.
+  await defer(pool, pkg, cfg.workerId, cfg.waitSeconds);
+  return null;
+}
 
 /**
  * PR_REMEDIATION: push the fix onto the author's branch, never merge. The fetch above refreshed

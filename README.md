@@ -169,7 +169,7 @@ die UI) oder ein `GITHUB_TOKEN` (unten).
 1. `<owner>` ersetzen und die URL öffnen (für eine Organisation statt `settings/apps/new`
    `organizations/<owner>/settings/apps/new`). GitHub belegt das Formular vor; der Name muss auf
    GitHub eindeutig sein:
-   `https://github.com/settings/apps/new?name=factory-<owner>&url=http://127.0.0.1:8080&callback_urls[]=http://127.0.0.1:8080/auth/callback&public=false&webhook_active=false&contents=write&pull_requests=write&issues=read&checks=read`
+   `https://github.com/settings/apps/new?name=factory-<owner>&url=http://127.0.0.1:8080&callback_urls[]=http://127.0.0.1:8080/auth/callback&public=false&webhook_active=false&contents=write&pull_requests=write&issues=read&checks=read&actions=read`
 2. **Create GitHub App**. Auf der App-Seite die **App ID** notieren, unter **Private keys** einen
    Schlüssel erzeugen (Download `.pem`) und unter **Client secrets** ein Secret erzeugen.
 3. **Install App** und nur die Projekt-Repos wählen.
@@ -197,11 +197,12 @@ Entscheidungen und Grenzen: [Dokument 08](docs/architecture/08-github-app-decisi
 **GitHub-Token anlegen** (Fine-grained, GitHub belegt das Formular über URL-Parameter vor):
 
 1. `<owner>` durch den User oder die Organisation des Repos ersetzen und die URL öffnen:
-   `https://github.com/settings/personal-access-tokens/new?name=factory-worker&target_name=<owner>&expires_in=90&contents=write&pull_requests=write&issues=read&checks=read`
+   `https://github.com/settings/personal-access-tokens/new?name=factory-worker&target_name=<owner>&expires_in=90&contents=write&pull_requests=write&issues=read&checks=read&actions=read`
 2. Unter **Repository access** von Hand **Only select repositories** und das Projekt-Repo wählen
    (dafür gibt es keinen Parameter). Vorbelegt sind Contents und Pull requests _Read and write_,
-   Issues und Checks _Read-only_; Metadata _Read-only_ setzt GitHub selbst. Checks braucht nur
-   `PR_REMEDIATION` (rote Check-Runs lesen). Commit statuses liest die Factory nicht.
+   Issues, Checks und Actions _Read-only_; Metadata _Read-only_ setzt GitHub selbst. Checks braucht
+   die Factory, um vor dem Zusammenführen auf die CI zu warten, und für `PR_REMEDIATION`. Actions ist
+   optional und gibt dem Coder bei roter CI das Log des Jobs. Commit statuses liest die Factory nicht.
 3. **Generate token**, den Token sofort kopieren (er wird nur einmal angezeigt) und als `GITHUB_TOKEN=`
    in die `.env` eintragen, nie in Git, Chat oder `--config`.
 4. Worker neu starten: `docker compose up -d factory-worker`.

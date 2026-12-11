@@ -1,4 +1,4 @@
-import type { OpenPrPayload } from '@factory/core';
+import type { CheckRun, OpenPrPayload } from '@factory/core';
 import { z } from 'zod';
 
 /**
@@ -65,6 +65,19 @@ const PrSchema = z.object({
 });
 export type Pr = z.infer<typeof PrSchema>;
 
+const CheckRunsSchema = z.object({
+  check_runs: z.array(
+    z.object({
+      id: z.number().int(),
+      name: z.string(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      output: z.object({ title: z.string().nullable().optional() }).optional(),
+      app: z.object({ slug: z.string() }).nullable().optional(),
+    }),
+  ),
+});
+
 export function githubClient(deps: GithubDeps) {
   const api = deps.apiUrl ?? 'https://api.github.com';
   const doFetch = deps.fetch ?? fetch;
@@ -76,7 +89,7 @@ export function githubClient(deps: GithubDeps) {
     return deps.token(repo);
   };
 
-  const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  const request = async (method: string, path: string, body?: unknown): Promise<string> => {
     const res = await doFetch(`${api}${path}`, {
       method,
       headers: {
@@ -90,6 +103,10 @@ export function githubClient(deps: GithubDeps) {
     });
     const text = await res.text();
     if (!res.ok) throw new HttpError(method, path, res.status, res.headers, text);
+    return text;
+  };
+  const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+    const text = await request(method, path, body);
     return text === '' ? null : JSON.parse(text);
   };
 
@@ -121,6 +138,23 @@ export function githubClient(deps: GithubDeps) {
     },
     async comment(repo: string, n: number, body: string): Promise<void> {
       await call('POST', `/repos/${repo}/issues/${n}/comments`, { body });
+    },
+    /** The latest check run per name on a commit; Actions runs carry their job id for the log. */
+    async checkRuns(repo: string, sha: string): Promise<CheckRun[]> {
+      const res = CheckRunsSchema.parse(
+        await call('GET', `/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
+      );
+      return res.check_runs.map((c) => ({
+        name: c.name,
+        status: c.status,
+        conclusion: c.conclusion,
+        title: c.output?.title,
+        job: c.app?.slug === 'github-actions' ? c.id : undefined,
+      }));
+    },
+    /** Plain-text log of an Actions job (GitHub redirects to a signed URL; fetch drops the token there). */
+    async jobLog(repo: string, job: number): Promise<string> {
+      return request('GET', `/repos/${repo}/actions/jobs/${job}/logs`);
     },
     /** Closing a closed PR is a no-op on GitHub, so a retried event is harmless. */
     async closePr(repo: string, n: number): Promise<void> {

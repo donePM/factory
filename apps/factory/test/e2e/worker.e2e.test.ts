@@ -34,6 +34,8 @@ import {
   workerDeps,
 } from './harness.ts';
 
+const GREEN = { check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }] };
+
 describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   let pool: pg.Pool;
@@ -482,6 +484,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
         if (posts++ === 0) return new Response('slow down', { status: 429, headers: { 'retry-after': '1' } });
         return Response.json(pr(5 + posts, { state: 'open' }), { status: 201 });
       }
+      if (req.includes('/check-runs')) return Response.json(GREEN);
       if (req === 'GET /repos/o/r/pulls/7') return Response.json(pr(7, { state: 'closed', merged: true }));
       if (req === 'POST /repos/o/r/issues/7/comments') return Response.json({}, { status: 201 });
       return new Response('unexpected', { status: 404 });
@@ -583,6 +586,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     const stub: typeof fetch = async (url, init) => {
       const req = `${init?.method} ${String(url).replace('https://api.github.com', '')}`;
       calls.push({ req, body: String(init?.body ?? '') });
+      if (req.includes('/check-runs')) return Response.json(GREEN);
       if (req === 'POST /repos/o/r/pulls')
         return Response.json({ number: 9, html_url: 'https://github.com/o/r/pull/9', state: 'open' });
       return Response.json({});
@@ -611,6 +615,50 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     ]);
     expect(issue[0]?.body).toContain('rokde');
     expect(issue[5]?.body).toContain('closed');
+  });
+
+  it('16d: waits for CI before merging and re-loops with the failed job log', async () => {
+    env = await setupProject(pool);
+    let first: string | undefined;
+    let polls = 0;
+    const stub: typeof fetch = async (url) => {
+      const path = String(url).replace('https://api.github.com', '');
+      const sha = /commits\/(\w+)\/check-runs/.exec(path)?.[1];
+      if (sha) {
+        first ??= sha;
+        if (sha !== first) return Response.json(GREEN);
+        const run = { id: 42, name: 'test', app: { slug: 'github-actions' } };
+        return Response.json({
+          check_runs: [
+            polls++ === 0
+              ? { ...run, status: 'in_progress', conclusion: null }
+              : { ...run, status: 'completed', conclusion: 'failure' },
+          ],
+        });
+      }
+      if (path === '/repos/o/r/actions/jobs/42/logs')
+        return new Response('2026-12-11T10:00:00.0000000Z Error: expected fixed, got broken\n');
+      return Response.json({});
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir, (input) => ({
+        files: { 'src/app.txt': input.attempt === 1 ? 'broken\n' : 'fixed\n' },
+      })),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Fix app');
+    await runUntil(deps, async () => (await stateOf(pool, pkg.id)) === 'COMPLETED', [pkg.id]);
+
+    const r = await reasons(pool, pkg.id);
+    expect(r.slice(r.indexOf('LOCK_ACQUIRED'), r.indexOf('CI_FAILED') + 1)).toEqual([
+      'LOCK_ACQUIRED',
+      'CI_PENDING',
+      'CI_FAILED',
+    ]);
+    expect(deps.runner.calls[1]?.reloop?.log_tail).toBe(
+      '## test: failure\n\nError: expected fixed, got broken',
+    );
+    expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
   });
 
   it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {

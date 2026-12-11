@@ -1,3 +1,4 @@
+import { ciState } from '@factory/core';
 import { z } from 'zod';
 import { type GithubDeps, githubClient } from '../egress/github.ts';
 import type { FetchResult, IngestItem } from './types.ts';
@@ -25,19 +26,8 @@ const PullSchema = BaseSchema.extend({
   base: z.object({ repo: RepoRef }).optional(),
   draft: z.boolean().optional(),
 }).passthrough();
-const CheckRunsSchema = z.object({
-  check_runs: z.array(
-    z.object({
-      name: z.string(),
-      conclusion: z.string().nullable(),
-      output: z.object({ title: z.string().nullable().optional() }).optional(),
-    }),
-  ),
-});
-
 /** Label that hands a pull request to the factory for PR_REMEDIATION (decision 2A). */
 export const REMEDIATION_LABEL = 'factory:fix';
-const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
 
 const normalize = (i: z.infer<typeof BaseSchema>, kind: IngestItem['kind'], raw: unknown): IngestItem => ({
   externalId: String(i.number),
@@ -119,10 +109,5 @@ async function failingChecks(
   repo: string,
   sha: string,
 ): Promise<string[]> {
-  const res = CheckRunsSchema.parse(
-    await gh.call('GET', `/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
-  );
-  return res.check_runs
-    .filter((c) => c.conclusion !== null && FAILED.has(c.conclusion))
-    .map((c) => `- ${c.name}: ${c.output?.title ?? c.conclusion}`);
+  return ciState(await gh.checkRuns(repo, sha)).failed.map((c) => `- ${c.name}: ${c.title ?? c.conclusion}`);
 }
