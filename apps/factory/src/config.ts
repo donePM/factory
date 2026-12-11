@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import { z } from 'zod';
 
-export const EXECUTION_TARGETS = ['local', 'hybrid', 'cloud'] as const;
+export const EXECUTION_TARGETS = ['local', 'hybrid', 'cloud', 'macos'] as const;
 export type ExecutionTarget = (typeof EXECUTION_TARGETS)[number];
 
 const seconds = (fallback: number) => z.coerce.number().positive().default(fallback);
@@ -30,7 +30,7 @@ const WorkerEnvSchema = z
     JIRA_EMAIL: z.string().optional(),
     JIRA_API_TOKEN: z.string().optional(),
     INGEST_INTERVAL_SECONDS: seconds(60),
-    // Which projects this worker claims (doc 10 §3): a laptop takes local and hybrid, a cloud container cloud.
+    // Which projects this worker claims (doc 10 §3, doc 11): the container takes local and hybrid, the Mac host macos.
     WORKER_EXECUTION_TARGETS: z
       .string()
       .default('local,hybrid')

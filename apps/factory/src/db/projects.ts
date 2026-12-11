@@ -1,4 +1,5 @@
 import { type Commands, type Policy, parseCommands, parsePolicy } from '@factory/core';
+import type { ExecutionTarget } from '../config.ts';
 import type { Db } from './pool.ts';
 
 export type ProjectRow = {
@@ -11,7 +12,7 @@ export type ProjectRow = {
   commands_json: unknown;
   policy_json: unknown;
   is_active: boolean;
-  execution_target: 'local' | 'hybrid' | 'cloud';
+  execution_target: ExecutionTarget;
 };
 
 export type Project = ProjectRow & { commands: Commands; policy: Policy };
@@ -25,7 +26,7 @@ export async function insertProject(
     defaultBranch: string;
     commands: unknown;
     policy: unknown;
-    executionTarget?: 'local' | 'hybrid' | 'cloud';
+    executionTarget?: ExecutionTarget;
   },
 ): Promise<ProjectRow> {
   // Validate before storing so a broken config fails at `project add`, not inside a worker.

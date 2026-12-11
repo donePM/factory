@@ -35,6 +35,8 @@ Neu in Slice 6:
 - `factory project add --target local|hybrid|cloud`; ein Worker zieht nur Projekte aus
   `WORKER_EXECUTION_TARGETS` (Standard `local,hybrid`).
 - Housekeeping im Ingest-Intervall: entfernt Worktrees fertiger Pakete und abgelaufene Branch-Locks.
+- `--target macos` für Projekte, die nur auf dem Mac bauen (Swift); der Container-Worker zieht sie nie
+  (Doku 11).
 
 Neu in Slice 5 (Web-UI):
 

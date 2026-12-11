@@ -18,6 +18,7 @@ describe('migrations', () => {
       '0003_slice3.sql',
       '0004_slice4.sql',
       '0005_slice6.sql',
+      '0006_macos_target.sql',
     ]);
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO projects (slug, name, repo_url) VALUES ('p', 'P', 'file:///x') RETURNING id`,

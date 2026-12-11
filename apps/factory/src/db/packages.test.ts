@@ -103,6 +103,11 @@ describe('package db layer', () => {
     try {
       expect(await claimNext(pool, 'laptop', 60)).toBeNull();
       expect((await claimNext(pool, 'aws', 60, ['cloud']))?.project_id).toBe(project.id);
+      await add();
+      await pool.query(`UPDATE projects SET execution_target = 'macos' WHERE id = $1`, [project.id]);
+      // The container worker (default local,hybrid) never takes a project that needs the macOS host.
+      expect(await claimNext(pool, 'container', 60)).toBeNull();
+      expect((await claimNext(pool, 'mac', 60, ['macos']))?.project_id).toBe(project.id);
     } finally {
       await pool.query(`UPDATE projects SET execution_target = 'local' WHERE id = $1`, [project.id]);
     }
