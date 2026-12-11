@@ -217,6 +217,25 @@ const en = {
   'proj.autoMerge': 'Merge checked changes automatically',
   'proj.dev': 'For developers: commands and all rules as JSON',
   'proj.devHint': 'Invalid JSON or values are rejected. The fields above win over the JSON.',
+  'proj.manage': 'Manage project',
+  'proj.hide': 'Hide project',
+  'proj.hideHint':
+    'It leaves the control room. The factory picks up no new tasks and starts no more steps for it. You can show it again any time.',
+  'proj.show': 'Show project again',
+  'proj.showHint': 'It comes back to the control room and the factory works on it again.',
+  'proj.hiddenNote':
+    'This project is hidden: the factory picks up no new tasks and starts no more steps for it.',
+  'proj.delete': 'Delete project',
+  'proj.deleteHint':
+    'Removes the project with its sources, tasks and history from the factory. The repository itself stays untouched. Only possible when no task is open.',
+  'proj.deleteConfirm': 'Type "{slug}" to confirm',
+  'proj.deleteGo': 'Delete for good',
+  'toast.saved': 'Saved',
+  'toast.added': 'Source added',
+  'toast.hidden': 'Project hidden',
+  'toast.shown': 'Project shown again',
+  'toast.deleted': 'Project deleted',
+  'home.hidden': 'Hidden:',
 } as const;
 
 export type Key = keyof typeof en;
@@ -440,6 +459,25 @@ const de: Record<Key, string> = {
   'proj.autoMerge': 'Geprüfte Änderungen automatisch zusammenführen',
   'proj.dev': 'Für Entwickler: Befehle und alle Regeln als JSON',
   'proj.devHint': 'Ungültiges JSON oder ungültige Werte werden abgelehnt. Die Felder oben gehen vor.',
+  'proj.manage': 'Projekt verwalten',
+  'proj.hide': 'Projekt ausblenden',
+  'proj.hideHint':
+    'Es verschwindet aus dem Leitstand. Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür. Jederzeit wieder einblendbar.',
+  'proj.show': 'Projekt wieder einblenden',
+  'proj.showHint': 'Es erscheint wieder im Leitstand und die Factory arbeitet wieder daran.',
+  'proj.hiddenNote':
+    'Dieses Projekt ist ausgeblendet: Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür.',
+  'proj.delete': 'Projekt löschen',
+  'proj.deleteHint':
+    'Entfernt das Projekt mit Quellen, Aufgaben und Verlauf aus der Factory. Das Repository selbst bleibt unberührt. Geht nur, wenn keine Aufgabe mehr offen ist.',
+  'proj.deleteConfirm': 'Zum Bestätigen „{slug}“ eintippen',
+  'proj.deleteGo': 'Endgültig löschen',
+  'toast.saved': 'Gespeichert',
+  'toast.added': 'Quelle hinzugefügt',
+  'toast.hidden': 'Projekt ausgeblendet',
+  'toast.shown': 'Projekt wieder eingeblendet',
+  'toast.deleted': 'Projekt gelöscht',
+  'home.hidden': 'Ausgeblendet:',
 };
 
 export type Lang = 'en' | 'de';

@@ -1,12 +1,14 @@
 import {
   addSource,
+  deleteProject,
   findProject,
   listSources,
   SOURCE_TYPES,
+  setProjectActive,
   updateProject,
   updateSource,
 } from '@factory/app/api';
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { act, jsonField } from '#lib/server/act.ts';
 import { db } from '#lib/server/db.ts';
 import { policyFields, sourceFields } from '#lib/server/forms.ts';
@@ -50,5 +52,19 @@ export const actions: Actions = {
     const type = SOURCE_TYPES.find((t) => t === f.get('type'));
     if (!type) return fail(400, { error: 'choose a source type' });
     return act(() => addSource(db(), { projectId: p.id, type, ...sourceFields(f, type) }));
+  },
+  visibility: async ({ params, request }) => {
+    const p = await project(params.slug);
+    const f = await request.formData();
+    return act(() => setProjectActive(db(), p.id, f.get('active') === 'true'));
+  },
+  delete: async ({ params, request }) => {
+    const p = await project(params.slug);
+    const f = await request.formData();
+    if (String(f.get('confirm') ?? '').trim() !== p.slug)
+      return fail(400, { error: `type "${p.slug}" to confirm` });
+    const r = await act(() => deleteProject(db(), p.id));
+    if (r) return r;
+    redirect(303, '/');
   },
 };
