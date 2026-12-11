@@ -631,7 +631,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
         plan_markdown: 'big plan',
         estimated_files: ['src/a.txt', 'src/b.txt', 'src/c.txt'],
         ux_relevant: true,
-        split_recommendations: [slice(1), slice(2)],
+        split_recommendations: [slice(1), { ...slice(2), after: 0 }],
       }),
     );
     const parent = await addItem(pool, env.project, 'Big feature', '', [], 'prd');
@@ -677,6 +677,53 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await env.remote.show('main', 'src/part-2.txt')).toBe('do 2');
     expect(await env.remote.show('main', 'src/after.txt')).toBe('a');
     expect(deps.runner.reviewerCalls.map((c) => c.kind)).toContain('UX_A11Y');
+  });
+
+  it('24b: plans a still too big slice again with its brief, runs independent slices in parallel', async () => {
+    env = await setupProject(pool, {
+      policy: { pr_and_integration: { pr_size_guardrails: { max_files: 2 } } },
+    });
+    const files = (...n: string[]) => n.map((f) => `src/${f}.txt`);
+    const deps = workerDeps(
+      pool,
+      env.dataDir,
+      (input) => ({ files: { [`src/${input.title}.txt`]: 'x\n' } }),
+      {},
+      undefined,
+      undefined,
+      (input) =>
+        input.brief
+          ? // The re-planned slice cannot shrink further: accepted with three files.
+            {
+              plan_markdown: `own ${input.brief}`,
+              estimated_files: files('a', 'b', 'c'),
+              ux_relevant: false,
+              split_recommendations: [],
+            }
+          : {
+              plan_markdown: 'big plan',
+              estimated_files: files('a', 'b', 'c', 'd', 'e'),
+              ux_relevant: false,
+              split_recommendations: [
+                { title: 'big', plan_markdown: 'do big', estimated_files: files('a', 'b', 'c') },
+                { title: 'small', plan_markdown: 'do small', estimated_files: files('d') },
+              ],
+            },
+    );
+    const parent = await addItem(pool, env.project, 'Huge feature', '', [], 'prd');
+    await drain(deps);
+
+    const { rows: kids } = await pool.query(
+      `SELECT title, depends_on_package_id, execution_plan_markdown, slice_brief_markdown
+         FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
+      [parent.id],
+    );
+    expect(kids.map((k) => [k.title, k.depends_on_package_id, k.slice_brief_markdown])).toEqual([
+      ['big', null, 'do big'],
+      ['small', null, null],
+    ]);
+    expect(kids[0].execution_plan_markdown).toBe('own do big');
+    expect(deps.runner.plannerCalls.map((c) => c.brief)).toEqual([undefined, 'do big']);
   });
 
   it('25: takes over a manual fix pushed to the branch, escalates while none is pushed', async () => {

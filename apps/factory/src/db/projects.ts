@@ -14,6 +14,7 @@ export type ProjectRow = {
   policy_json: unknown;
   is_active: boolean;
   execution_target: ExecutionTarget;
+  updated_at: Date;
 };
 
 export type Project = ProjectRow & { commands: Commands; policy: Policy };

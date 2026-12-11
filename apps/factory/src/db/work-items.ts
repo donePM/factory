@@ -67,7 +67,13 @@ type NewPackage = {
   dependsOn?: string | undefined;
   actor: string;
   /** Sub-slice of a split PRD: its parent, its slice plan and files, every item as sub_slice. */
-  slice?: { parentId: string; plan: string; estimatedFiles: string[]; uxRelevant: boolean };
+  slice?: {
+    parentId: string;
+    plan: string | null;
+    brief?: string;
+    estimatedFiles: string[];
+    uxRelevant: boolean;
+  };
   /** PR_REMEDIATION: the existing PR and its branch, which the package works on. */
   pr?: { number: number; url: string; branch: string } | undefined;
 };
@@ -80,8 +86,9 @@ async function insertPackage(
   const { rows } = await client.query<PackageRow>(
     `INSERT INTO execution_packages (project_id, loop_type, title, target_branch, scope_hints_json,
                                      depends_on_package_id, parent_package_id, execution_plan_markdown,
-                                     estimated_files_json, ux_relevant, branch_name, pr_number, pr_url)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+                                     estimated_files_json, ux_relevant, branch_name, pr_number, pr_url,
+                                     slice_brief_markdown)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
     [
       project.id,
       p.loopType,
@@ -96,6 +103,7 @@ async function insertPackage(
       p.pr?.branch ?? null,
       p.pr?.number ?? null,
       p.pr?.url ?? null,
+      p.slice?.brief ?? null,
     ],
   );
   const pkg = rows[0] as PackageRow;
@@ -111,14 +119,22 @@ async function insertPackage(
 
 /**
  * Split of a PRD (PLANNING): one PRD_FEATURE package per slice on the parent's target, with the
- * parent's work items. The slices run in order: the first inherits the parent's dependency, each
- * next one waits for the one before, and packages that waited for the parent wait for the last.
+ * parent's work items. A slice with `after` waits for that earlier slice, the others inherit the
+ * parent's dependency and run in parallel (scope overlaps still wait in READY). A slice with
+ * `replan` keeps its plan as brief only and goes back to PLANNING. Packages that waited for the
+ * parent wait for the last slice.
  * Runs inside the parent's transition to CANCELLED, so a crash leaves either both or neither.
  */
 export async function insertSubSlices(
   client: pg.PoolClient,
   parent: PackageRow,
-  slices: { title: string; plan_markdown: string; estimated_files: string[] }[],
+  slices: {
+    title: string;
+    plan_markdown: string;
+    estimated_files: string[];
+    after?: number | undefined;
+    replan?: boolean;
+  }[],
   uxRelevant: boolean,
   actor: string,
 ): Promise<PackageRow[]> {
@@ -138,11 +154,15 @@ export async function insertSubSlices(
           title: slice.title,
           scopeHints: slice.estimated_files,
           itemIds,
-          dependsOn: created.at(-1)?.id ?? parent.depends_on_package_id ?? undefined,
+          dependsOn:
+            (slice.after !== undefined ? created[slice.after]?.id : undefined) ??
+            parent.depends_on_package_id ??
+            undefined,
           actor,
           slice: {
             parentId: parent.id,
-            plan: slice.plan_markdown,
+            plan: slice.replan ? null : slice.plan_markdown,
+            ...(slice.replan ? { brief: slice.plan_markdown } : {}),
             estimatedFiles: slice.estimated_files,
             uxRelevant,
           },
@@ -150,6 +170,7 @@ export async function insertSubSlices(
       ),
     );
   }
+  // shortcut: one dependency column, so waiters on the parent wait for the last slice only; a join table if that bites.
   await client.query(
     `UPDATE execution_packages SET depends_on_package_id = $2
       WHERE depends_on_package_id = $1 AND parent_package_id IS DISTINCT FROM $1`,

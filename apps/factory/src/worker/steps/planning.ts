@@ -12,7 +12,8 @@ import { startInScope } from './ready.ts';
 
 /**
  * PLANNING → IMPLEMENTING with the execution plan (→ READY with SCOPE_WAIT on a scope overlap), or → CANCELLED (SPLIT) with one PRD_FEATURE
- * package per sub-slice when the plan exceeds pr_size_guardrails.max_files (doc 03 §3).
+ * package per sub-slice when the plan exceeds pr_size_guardrails.max_files (doc 03 §3). A slice still
+ * above max_files goes back to PLANNING with its plan as brief; one that cannot shrink is accepted.
  * A failed planner run throws: the worker's infra retry handles it.
  */
 export const planning: Step = async (ctx, pkg) => {
@@ -28,6 +29,7 @@ export const planning: Step = async (ctx, pkg) => {
         body: w.body_markdown ?? '',
       })),
       maxFiles,
+      brief: pkg.slice_brief_markdown ?? undefined,
     },
     {
       cwd: wt,
@@ -61,7 +63,13 @@ export const planning: Step = async (ctx, pkg) => {
       context: { slices: slices.map((s) => s.title), log_path: art.path },
       patch,
       also: async (client, parent) => {
-        await insertSubSlices(client, parent, slices, out.ux_relevant, cfg.workerId);
+        // Still too big: plan again, but only while each split shrinks it (no endless loop).
+        const parts = slices.map((s) => ({
+          ...s,
+          replan:
+            s.estimated_files.length > maxFiles && s.estimated_files.length < out.estimated_files.length,
+        }));
+        await insertSubSlices(client, parent, parts, out.ux_relevant, cfg.workerId);
       },
     });
     // The sub-slices get worktrees of their own.

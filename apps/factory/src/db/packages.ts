@@ -29,6 +29,8 @@ export type PackageRow = {
   scope_hints_json: string[];
   /** PLANNING output (PRD_FEATURE); a sub-slice gets its slice plan at creation. */
   execution_plan_markdown: string | null;
+  /** A sub-slice sent back to PLANNING: the part of the PRD it covers. */
+  slice_brief_markdown: string | null;
   estimated_files_json: string[] | null;
   ux_relevant: boolean;
   attempt_counters_json: unknown;
