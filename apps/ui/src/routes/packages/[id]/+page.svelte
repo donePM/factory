@@ -301,6 +301,12 @@ const after =
   </div>
 
   <aside class="card">
+    {#if data.dependsOn}
+      <p class="small">
+        {t('pkg.dependsOn')} <a href="/packages/{data.dependsOn.id}">{data.dependsOn.title}</a>
+        · {t(`stage.${data.dependsOn.stage}` as Key)}
+      </p>
+    {/if}
     <h2>{t('pkg.journey')}</h2>
     <ol class="journey">
       {#each data.journey as j, i (j.id)}

@@ -61,6 +61,14 @@ export const FLOW: readonly Stage[] = [
     kind: 'main',
   },
   { key: 'done', label: 'Fertig', hint: 'Die Änderung ist im Projekt.', states: ['COMPLETED'], kind: 'end' },
+  /** A planned PRD that went CANCELLED (SPLIT) into slices; no state of its own, see stageOf. */
+  {
+    key: 'split',
+    label: 'Aufgeteilt',
+    hint: 'Die Planung ist fertig; die Teilaufgaben laufen einzeln weiter.',
+    states: [],
+    kind: 'end',
+  },
   {
     key: 'approve',
     label: 'Wartet auf Freigabe',
@@ -84,8 +92,10 @@ export const FLOW: readonly Stage[] = [
   },
 ];
 
-export const stageOf = (state: PackageState): Stage =>
-  FLOW.find((s) => s.states.includes(state)) ?? (FLOW[0] as Stage);
+/** split: the package was split into slices (reason SPLIT), which ends it well, not as a stop. */
+export const stageOf = (state: PackageState, split = false): Stage =>
+  FLOW.find((s) => (split && state === 'CANCELLED' ? s.key === 'split' : s.states.includes(state))) ??
+  (FLOW[0] as Stage);
 
 const short = (path: unknown) =>
   String(path ?? '')

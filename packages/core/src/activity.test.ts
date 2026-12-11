@@ -42,5 +42,7 @@ describe('FLOW', () => {
   it('puts every state in exactly one stage', () => {
     for (const s of PACKAGE_STATES) expect(FLOW.filter((f) => f.states.includes(s))).toHaveLength(1);
     expect(stageOf('INTEGRATING').key).toBe('integrate');
+    expect(stageOf('CANCELLED').key).toBe('stopped');
+    expect(stageOf('CANCELLED', true)).toMatchObject({ key: 'split', kind: 'end' });
   });
 });
