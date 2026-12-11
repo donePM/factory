@@ -1,5 +1,5 @@
 import { type ReviewerKind, ReviewerOutputSchema, reviewVerdict, uxReviewRequired } from '@factory/core';
-import { counters, recordUsage, transition } from '../../db/packages.ts';
+import { counters, earlierFindings, recordUsage, transition } from '../../db/packages.ts';
 import { finishReview, startReview } from '../../db/reviews.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
@@ -33,6 +33,7 @@ export const reviewing: Step = async (ctx, pkg) => {
     packageId: pkg.id,
     title: pkg.title,
     diff: await branchDiff(wt, pkg.target_branch),
+    earlier: await earlierFindings(pool, pkg.id, 'REVIEWING'),
   };
   const a11y = ux ? await a11yRuntime(ctx, wt, pkg.id) : undefined;
 

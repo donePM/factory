@@ -3,6 +3,21 @@ import type { CoderInput, PlannerInput, ReviewerInput, SecurityInput } from './t
 const MAX_DIFF = 30_000;
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n… (truncated)` : s);
 
+// Reviewers without memory find a new side issue every round; one full pass plus the history converges.
+const ONE_PASS =
+  'Report every problem you find in this one pass, not just the first few: each extra round costs the coder an attempt.';
+const history = (earlier: unknown[] | undefined) =>
+  earlier?.length
+    ? [
+        '## Earlier rounds',
+        'You reviewed this package before. These findings were sent back and the coder has worked on them since:',
+        '```json',
+        clip(JSON.stringify(earlier, null, 2), MAX_DIFF / 3),
+        '```',
+        'Check first that each of them is fixed. Report a new problem only when it is real and you would block a release for it.',
+      ]
+    : [];
+
 /** Coder prompt per doc 03 §2.4: work items, current diff, last re-loop context. */
 export function coderPrompt(input: CoderInput): string {
   const parts = [
@@ -78,6 +93,8 @@ export function securityPrompt(input: SecurityInput): string {
     'Review the change below for security problems it introduces: injection, XSS, broken authentication or authorization, secrets in code, unsafe deserialization, path traversal, SSRF, insecure crypto, and risky dependency changes.',
     'You may read files in the current working directory for context. Do not change anything.',
     'Report every real problem as a finding with severity CRITICAL, HIGH or MEDIUM, the file, the line (0 if unknown), a short category and a concrete fix hint. Do not report style issues or problems the change does not touch.',
+    ONE_PASS,
+    ...history(input.earlier),
     '## Diff',
     '```diff',
     clip(input.diff, MAX_DIFF),
@@ -104,6 +121,8 @@ export function codeArchPrompt(input: ReviewerInput): string {
     `You are the code and architecture reviewer of a software factory. Work package: "${input.title}".`,
     'Review the change below for correctness, fit with the existing architecture and conventions, readability, missing or weak tests, and error handling.',
     'You may read files in the current working directory for context. Do not change anything.',
+    ONE_PASS,
+    ...history(input.earlier),
     '## Diff',
     '```diff',
     clip(input.diff, MAX_DIFF),
@@ -119,6 +138,8 @@ export function uxA11yPrompt(input: ReviewerInput): string {
     `You are the UX and accessibility reviewer of a software factory. Work package: "${input.title}".`,
     'Review the change below against WCAG 2.1 and 2.2 level AA and for clear, consistent user flows: labels, focus order, keyboard use, contrast, error messages, states.',
     'You may read files in the current working directory for context. Do not change anything. Name the WCAG criterion of each accessibility finding.',
+    ONE_PASS,
+    ...history(input.earlier),
   ];
   if (input.a11yReport) {
     parts.push(

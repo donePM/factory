@@ -60,6 +60,8 @@ export type SecurityInput = {
   diff: string;
   /** Changed dependency manifests and lock files: supply-chain check. */
   dependencyFiles: string[];
+  /** Findings this gate sent back in earlier rounds of the package. */
+  earlier?: unknown[];
 };
 
 export type SecurityRunResult = AgentResult<SecurityOutput>;
@@ -70,6 +72,8 @@ export type ReviewerInput = {
   diff: string;
   /** Output and exit code of commands_json.a11y_runtime (UX_A11Y only). */
   a11yReport?: string;
+  /** Findings the reviewers sent back in earlier rounds of the package. */
+  earlier?: unknown[];
 };
 
 export type ReviewerRunResult = AgentResult<ReviewerOutput>;

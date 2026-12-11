@@ -270,6 +270,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
     expect(deps.runner.calls[1]?.reloop).toMatchObject({ reason_code: 'SECURITY_FAILED', findings: [high] });
     expect(deps.runner.securityCalls[0]?.diff).toContain('+unsafe');
+    // The second security run sees what the first one sent back.
+    expect(deps.runner.securityCalls.map((c) => c.earlier)).toEqual([[], [high]]);
     const sec = (await listReviews(pool, pkg.id)).filter((r) => r.reviewer_type === 'SECURITY');
     expect(sec.map((r) => [r.review_round, r.status])).toEqual([
       [1, 'CHANGES_REQUESTED'],
