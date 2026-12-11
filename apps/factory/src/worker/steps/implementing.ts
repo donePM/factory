@@ -83,6 +83,17 @@ export const implementing: Step = async (ctx, pkg) => {
   const commit = await commitAll(wt, `factory(pkg-${shortId(pkg.id)}): ${pkg.title} [attempt ${attempt}]`, {
     signal,
   });
+  // The agent found nothing to change on a branch that has work (often a flaky check): check it again.
+  if (!commit && diff) {
+    return transition(pool, {
+      pkg,
+      to: 'VERIFYING_LOCAL',
+      workerId: cfg.workerId,
+      reasonCode: 'NO_CHANGES',
+      summary: 'the agent changed nothing; checking the branch again',
+      context: { ...res.output, log_path: art.path },
+    });
+  }
   if (!commit) {
     return enterImplementing(ctx, pkg, {
       ...carry,
