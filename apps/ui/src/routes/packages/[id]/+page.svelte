@@ -1,214 +1,312 @@
 <script lang="ts">
-import { confirm } from '@ui-sdk/svelte/alert-dialog';
 import { Button } from '@ui-sdk/svelte/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
 import { Select, SelectContent, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
 import { onMount } from 'svelte';
+import { ago, clock, type Key, reason, reviewer, step, t, tk } from '#lib/i18n.svelte.ts';
 import { enhance } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
 
 let { data, form } = $props();
 const pkg = $derived(data.pkg);
-const terminal = $derived(['COMPLETED', 'FAILED', 'CANCELLED'].includes(pkg.state));
+const stage = $derived(data.stage.key);
+const ended = $derived(data.stage.kind === 'end');
 const escalation = $derived(
   pkg.escalation_context_json as { last?: { log_path?: string; log_tail?: string } } | null,
 );
 
+type Choice = 'retry' | 'reset' | 'abort';
+let choice = $state<Choice>('retry');
+let done = $state<Choice | 'approve' | null>(null);
+const OPTIONS: { key: Choice; tag?: Key }[] = [
+  { key: 'retry', tag: 'pkg.recommended' },
+  { key: 'reset' },
+  { key: 'abort', tag: 'pkg.final' },
+];
+
 onMount(() => {
-  const t = setInterval(invalidateAll, 3000);
-  return () => clearInterval(t);
+  const i = setInterval(invalidateAll, 3000);
+  return () => clearInterval(i);
 });
 
-const SPLIT_EXAMPLE = 'Erster Teil\nfiles: src/a.ts\nWas zu tun ist\n---\nZweiter Teil\n…';
+// A step ended badly when its reason code names a failure; everything else counts as passed.
+const bad = (code: string) => /FAIL|CHANGES|EXHAUSTED|TIMEOUT|CONFLICT|NOT_FOUND|INVALID|ESCALAT/.test(code);
+const upcoming = $derived(data.main.slice(data.main.indexOf(stage) + 1));
+// Known codes get a plain sentence; others show the worker's own summary.
+const label = (code: string, summary: string | null) => {
+  const r = tk(`reason.${code}`, 'reason.other', { n: data.round });
+  return r === t('reason.other') ? (summary ?? code) : r;
+};
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
+const after =
+  (c: typeof done) =>
+  () =>
+  async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
+    if (result.type === 'success') done = c;
+    await update();
+  };
 </script>
 
-<h1>{pkg.title} <span class="state {pkg.state}">{pkg.state}</span></h1>
-<p>
-  <code>{pkg.id}</code> · Branch <code>{pkg.branch_name ?? '–'}</code> → <code>{pkg.target_branch}</code><br />
-  Worktree <code>{pkg.worktree_path ?? '–'}</code>
-  {#if pkg.pr_url?.startsWith('https://')}<br /><a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
-  {#if pkg.approved_by}<br />Freigegeben von {pkg.approved_by}{/if}
-</p>
-
-<section class="now" class:busy={data.active} aria-live="polite">
-  <h2>
-    {#if data.active}<span class="pulse" aria-hidden="true"></span>{/if}
-    {data.stage.kind === 'human' ? '👤 ' : ''}{data.stage.label}
-    <small>{data.active ? 'läuft gerade' : terminal ? 'abgeschlossen' : 'wartet'}</small>
-  </h2>
-  <p>{data.stage.hint}</p>
-  {#if data.live?.lines.length}
-    <h3>Was die KI zuletzt getan hat <small>({new Date(data.live.at).toLocaleTimeString('de-DE')})</small></h3>
-    <ol class="activity">
-      {#each [...data.live.lines].reverse() as line, i (i)}<li class:latest={i === 0}>{line}</li>{/each}
-    </ol>
-  {/if}
-</section>
+<p><a href="/" class="back">← {t('pkg.back')}</a></p>
+<h1>
+  {pkg.title}
+  {#if data.stage.kind === 'human'}<span class="pill amber">{t('pkg.decide')}</span>
+  {:else}<span class="pill">{t(`stage.${stage}` as Key)}</span>{/if}
+</h1>
 
 {#if form?.error}<p role="alert" class="error">{form.error}</p>{/if}
+{#if done}<p role="status" class="ok">{t(`pkg.ok.${done}` as Key)}</p>{/if}
 
-{#if !terminal}
-  <section class="actions">
-    {#if pkg.state === 'AWAITING_HUMAN_APPROVAL'}
-      <form method="POST" action="?/approve" use:enhance><Button type="submit">Approve</Button></form>
-    {/if}
-    {#if pkg.state === 'ESCALATED'}
-      <form method="POST" action="?/retry" use:enhance>
-        <input name="note" placeholder="Notiz für den Coder (optional)" aria-label="Notiz für Retry" />
-        <Button type="submit">Retry</Button>
-      </form>
-    {/if}
-    <form method="POST" action="?/reset" use:enhance>
-      <Select
-        name="to"
-        required
-        defaultValue="READY"
-        items={[
-          { value: 'READY', label: 'READY (frischer Branch)' },
-          { value: 'IMPLEMENTING', label: 'IMPLEMENTING (Branch behalten)' },
-        ]}
-      >
-        <SelectTrigger aria-label="Reset-Ziel"><SelectValue /></SelectTrigger>
-        <SelectContent />
-      </Select>
-      <input name="note" placeholder="Notiz (optional)" aria-label="Notiz für Reset" />
-      <Button type="submit">Reset</Button>
-    </form>
-    <form
-      method="POST"
-      action="?/abort"
-      use:enhance={async ({ cancel }) => {
-        const ok = await confirm({
-          title: 'Paket abbrechen?',
-          description: 'Das Paket geht nach CANCELLED und wird nicht mehr bearbeitet.',
-          confirmLabel: 'Abbrechen',
-          cancelLabel: 'Zurück',
-        });
-        if (!ok) cancel();
-      }}
-    >
-      <Button type="submit">Abort</Button>
-    </form>
-  </section>
-{/if}
+<div class="cols">
+  <div>
+    {#if stage === 'escalated'}
+      <section class="card amber">
+        <h2>{t('pkg.what')}</h2>
+        <p>{reason(stage, data.why)}</p>
+      </section>
 
-{#if pkg.state === 'ESCALATED'}
-  <h2>Workbench</h2>
-  <Collapsible>
-    <CollapsibleTrigger>Plan anpassen (Rescope)</CollapsibleTrigger>
-    <CollapsiblePanel>
-      <form method="POST" action="?/rescope" use:enhance class="stack">
-        <textarea name="plan" rows="12" aria-label="Neuer Plan" required>{pkg.execution_plan_markdown ?? ''}</textarea>
-        <Button type="submit">Mit diesem Plan nach READY</Button>
-      </form>
-    </CollapsiblePanel>
-  </Collapsible>
-  <Collapsible>
-    <CollapsibleTrigger>Aufteilen (Split)</CollapsibleTrigger>
-    <CollapsiblePanel>
-      <form method="POST" action="?/split" use:enhance class="stack">
-        <p>Blöcke mit <code>---</code> trennen. Erste Zeile ist der Titel, optional eine Zeile <code>files: a, b</code>.</p>
-        <textarea name="slices" rows="10" aria-label="Teilpakete" required placeholder={SPLIT_EXAMPLE}></textarea>
-        <Button type="submit">Aufteilen, dieses Paket abbrechen</Button>
-      </form>
-    </CollapsiblePanel>
-  </Collapsible>
-  {#if pkg.branch_name}
+      <section class="card">
+        <h2>{t('pkg.todo')}</h2>
+        <div class="options" role="group" aria-label={t('pkg.todo')}>
+          {#each OPTIONS as o (o.key)}
+            <button type="button" class="option" class:danger={o.key === 'abort'} aria-pressed={choice === o.key} onclick={() => (choice = o.key)}>
+              <strong>{t(`pkg.${o.key}` as Key)}</strong>
+              {#if o.tag}<span class="tag">{t(o.tag)}</span>{/if}
+              <small>{t(`pkg.${o.key}.hint` as Key)}</small>
+            </button>
+          {/each}
+        </div>
+        <form method="POST" action="?/{choice}" use:enhance={after(choice)} class="stack">
+          {#if choice === 'reset'}<input type="hidden" name="to" value="READY" />{/if}
+          {#if choice === 'abort'}
+            {#if data.dependents.length}
+              <p class="warn">{t('pkg.dependents', { n: data.dependents.length, titles: data.dependents.join(', ') })}</p>
+            {/if}
+          {:else}
+            <label for="note">{t('pkg.note')}</label>
+            <textarea id="note" name="note" rows="3" placeholder={t('pkg.notePlaceholder')}></textarea>
+          {/if}
+          <Button type="submit">{t(`pkg.confirm.${choice}` as Key)}</Button>
+        </form>
+      </section>
+    {:else if stage === 'approve'}
+      <section class="card amber">
+        <h2>{t('pkg.approveTitle')}</h2>
+        <p>{reason(stage, data.why)}</p>
+        <form method="POST" action="?/approve" use:enhance={after('approve')}><Button type="submit">{t('pkg.approve')}</Button></form>
+      </section>
+    {:else}
+      <section class="card" class:busy={data.active} aria-live="polite">
+        <h2>
+          {#if data.active}<span class="pulse" aria-hidden="true"></span>{/if}
+          {t(`stage.${stage}` as Key)}
+          <small>{t(data.active ? 'pkg.status.running' : ended ? 'pkg.status.ended' : 'pkg.status.waiting')}</small>
+        </h2>
+        <p class="muted">{t(`stage.${stage}.hint` as Key)}</p>
+        {#if data.live?.lines.length}
+          <ol class="activity">
+            {#each [...data.live.lines].reverse() as s, i (i)}<li class:latest={i === 0}>{step(s)}</li>{/each}
+          </ol>
+          <p class="muted small">{clock(data.live.at)}</p>
+        {/if}
+      </section>
+    {/if}
+
+    {#if data.findings.length && !ended}
+      <section class="card">
+        <h2>{t('pkg.findings', { n: data.findings.length })}</h2>
+        <ol class="findings">
+          {#each data.findings as f, i (i)}
+            <li>
+              <strong>{f.description ?? f.fix_hint ?? '–'}</strong>
+              {#if f.fix_hint && f.description}<p>{f.fix_hint}</p>{/if}
+              <small>{f.reviewer ? reviewer(f.reviewer) : ''}{f.file ? ` · ${f.file}` : ''}</small>
+            </li>
+          {/each}
+        </ol>
+      </section>
+    {/if}
+
     <Collapsible>
-      <CollapsibleTrigger>Manuell fixen</CollapsibleTrigger>
+      <CollapsibleTrigger>{t('pkg.tech')}</CollapsibleTrigger>
       <CollapsiblePanel>
-        <p>Fix auf den Branch pushen, dann übernehmen. Der Worker verifiziert und integriert den gepushten Stand.</p>
-        <pre>git fetch origin {pkg.branch_name} && git switch {pkg.branch_name}</pre>
-        <form method="POST" action="?/resume" use:enhance><Button type="submit">Fix übernehmen</Button></form>
-      </CollapsiblePanel>
-    </Collapsible>
-  {/if}
-{/if}
+        <p class="small">
+          <code>{pkg.id}</code> · <span class="state {pkg.state}">{pkg.state}</span> · Branch <code>{pkg.branch_name ?? '–'}</code> → <code>{pkg.target_branch}</code>
+          {#if pkg.pr_url?.startsWith('https://')} · <a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
+          {#if pkg.approved_by} · {t('pkg.approvedBy', { who: pkg.approved_by })}{/if}
+        </p>
 
-{#if escalation && (pkg.state === 'ESCALATED' || pkg.state === 'FAILED')}
-  <h2>Eskalation</h2>
-  {#if escalation.last?.log_path}<p><a href={artifact(escalation.last.log_path)}>Volles Log</a></p>{/if}
-  {#if escalation.last?.log_tail}<pre>{escalation.last.log_tail}</pre>{/if}
-  <pre>{json({ ...escalation, last: { ...escalation.last, log_tail: undefined } })}</pre>
-{/if}
+        {#if !ended}
+          <h3>{t('pkg.advancedReset')}</h3>
+          <form method="POST" action="?/reset" use:enhance class="row">
+            <Select name="to" required defaultValue="IMPLEMENTING" items={[{ value: 'READY', label: 'READY' }, { value: 'IMPLEMENTING', label: 'IMPLEMENTING' }]}>
+              <SelectTrigger aria-label={t('pkg.advancedReset')}><SelectValue /></SelectTrigger>
+              <SelectContent />
+            </Select>
+            <input name="note" aria-label={t('pkg.note')} placeholder={t('pkg.note')} />
+            <Button type="submit">Reset</Button>
+          </form>
+        {/if}
 
-<h2>git diff --stat</h2>
-{#if data.diff}
-  <table>
-    <tbody>
-      {#each data.diff.files as f}
-        <tr><td><code>{f.path}</code></td><td>+{f.added}</td><td>−{f.deleted}</td></tr>
-      {/each}
-    </tbody>
-    <tfoot><tr><td>{data.diff.files.length} Dateien</td><td colspan="2">{data.diff.lines} Zeilen</td></tr></tfoot>
-  </table>
-{:else}
-  <p>Kein Worktree vorhanden.</p>
-{/if}
-
-{#if data.reviews.length}
-  <h2>Reviews</h2>
-  <table>
-    <thead><tr><th>Runde</th><th>Reviewer</th><th>Status</th><th>Findings</th></tr></thead>
-    <tbody>
-      {#each data.reviews as r (r.id)}
-        {@const a = r.artifacts_json as { log_path?: string; a11y_path?: string }}
-        <tr>
-          <td>{r.review_round}</td>
-          <td>
-            {r.reviewer_type}
-            {#if a?.log_path}<br /><a href={artifact(a.log_path)}>Log</a>{/if}
-            {#if a?.a11y_path}<br /><a href={artifact(a.a11y_path)}>a11y-Report</a>{/if}
-          </td>
-          <td>{r.status}</td>
-          <td>{#if r.findings_json.length}<pre>{json(r.findings_json)}</pre>{:else}–{/if}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-{/if}
-
-<h2>Transitions</h2>
-<table>
-  <thead><tr><th>Zeit</th><th>Übergang</th><th>Grund</th><th>Actor</th><th>Zusammenfassung</th></tr></thead>
-  <tbody>
-    {#each data.transitions.toReversed() as t (t.id)}
-      <tr>
-        <td>{new Date(t.created_at).toLocaleString('de-DE')}</td>
-        <td>{t.from_state ?? '∅'} → <span class="state {t.to_state}">{t.to_state}</span></td>
-        <td><code>{t.reason_code}</code></td>
-        <td>{t.actor}</td>
-        <td>
-          {t.summary ?? ''}
-          {#if Object.keys(t.context_payload_json ?? {}).length}
+        {#if stage === 'escalated'}
+          <h3>{t('pkg.workbench')}</h3>
+          <Collapsible>
+            <CollapsibleTrigger>{t('pkg.rescope')}</CollapsibleTrigger>
+            <CollapsiblePanel>
+              <form method="POST" action="?/rescope" use:enhance class="stack">
+                <textarea name="plan" rows="12" aria-label={t('pkg.rescope')} required>{pkg.execution_plan_markdown ?? ''}</textarea>
+                <Button type="submit">{t('pkg.rescopeGo')}</Button>
+              </form>
+            </CollapsiblePanel>
+          </Collapsible>
+          <Collapsible>
+            <CollapsibleTrigger>{t('pkg.split')}</CollapsibleTrigger>
+            <CollapsiblePanel>
+              <form method="POST" action="?/split" use:enhance class="stack">
+                <p class="small">{t('pkg.splitHelp')}</p>
+                <textarea name="slices" rows="10" aria-label={t('pkg.split')} required></textarea>
+                <Button type="submit">{t('pkg.splitGo')}</Button>
+              </form>
+            </CollapsiblePanel>
+          </Collapsible>
+          {#if pkg.branch_name}
             <Collapsible>
-              <CollapsibleTrigger>Kontext</CollapsibleTrigger>
-              <CollapsiblePanel><pre>{json(t.context_payload_json)}</pre></CollapsiblePanel>
+              <CollapsibleTrigger>{t('pkg.manual')}</CollapsibleTrigger>
+              <CollapsiblePanel>
+                <p class="small">{t('pkg.manualHelp')}</p>
+                <pre>git fetch origin {pkg.branch_name} && git switch {pkg.branch_name}</pre>
+                <form method="POST" action="?/resume" use:enhance><Button type="submit">{t('pkg.manualGo')}</Button></form>
+              </CollapsiblePanel>
             </Collapsible>
           {/if}
-        </td>
-      </tr>
-    {/each}
-  </tbody>
-</table>
+        {/if}
+
+        {#if escalation?.last?.log_tail}
+          {#if escalation.last.log_path}<p><a href={artifact(escalation.last.log_path)}>{t('pkg.log')}</a></p>{/if}
+          <pre>{escalation.last.log_tail}</pre>
+        {/if}
+
+        <h3>{t('pkg.diff')}</h3>
+        {#if data.diff}
+          <table>
+            <tbody>
+              {#each data.diff.files as f (f.path)}
+                <tr><td><code>{f.path}</code></td><td>+{f.added}</td><td>−{f.deleted}</td></tr>
+              {/each}
+            </tbody>
+            <tfoot><tr><td>{t('pkg.files', { n: data.diff.files.length })}</td><td colspan="2">{t('pkg.lines', { n: data.diff.lines })}</td></tr></tfoot>
+          </table>
+        {:else}
+          <p class="muted">{t('pkg.noWorktree')}</p>
+        {/if}
+
+        {#if data.reviews.length}
+          <h3>{t('pkg.reviews')}</h3>
+          <table>
+            <tbody>
+              {#each data.reviews as r (r.id)}
+                {@const a = r.artifacts_json as { log_path?: string; a11y_path?: string }}
+                <tr>
+                  <td>{r.review_round}</td>
+                  <td>
+                    {reviewer(r.reviewer_type)}
+                    {#if a?.log_path} · <a href={artifact(a.log_path)}>Log</a>{/if}
+                    {#if a?.a11y_path} · <a href={artifact(a.a11y_path)}>a11y</a>{/if}
+                  </td>
+                  <td>{r.status}</td>
+                  <td>{#if r.findings_json.length}<pre>{json(r.findings_json)}</pre>{:else}–{/if}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+
+        <h3>{t('pkg.transitions')}</h3>
+        <table>
+          <tbody>
+            {#each data.transitions.toReversed() as tr (tr.id)}
+              <tr>
+                <td>{new Date(tr.created_at).toLocaleString()}</td>
+                <td>{tr.from_state ?? '∅'} → <span class="state {tr.to_state}">{tr.to_state}</span></td>
+                <td><code>{tr.reason_code}</code></td>
+                <td>{tr.actor}</td>
+                <td>{tr.summary ?? ''}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </CollapsiblePanel>
+    </Collapsible>
+  </div>
+
+  <aside class="card">
+    <h2>{t('pkg.journey')}</h2>
+    <ol class="journey">
+      {#each data.journey as j, i (j.id)}
+        {#if j.roundStart}<li class="round">{t('pkg.round', { n: data.journey.slice(0, i + 1).filter((x) => x.roundStart).length })}</li>{/if}
+        <li class:bad={bad(j.code)}>
+          <strong>{t(`stage.${j.stage}` as Key)}</strong>
+          <small>{label(j.code, j.summary)}</small>
+          <time datetime={new Date(j.at).toISOString()}>{ago(j.at)}</time>
+        </li>
+      {/each}
+      {#if data.stage.kind === 'human'}
+        <li class="now amber"><strong>{t('pkg.waitsForYou')}</strong></li>
+      {:else if !ended}
+        <li class="now"><strong>{t('pkg.now')}: {t(`stage.${stage}` as Key)}</strong></li>
+      {/if}
+      {#if !ended}
+        {#each upcoming as u (u)}<li class="later">{t(`stage.${u}` as Key)}</li>{/each}
+      {/if}
+    </ol>
+  </aside>
+</div>
 
 <style>
-  .actions { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
-  .actions form { display: flex; gap: 0.5rem; align-items: center; }
-  .error { color: #a00; }
-  .stack { display: flex; flex-direction: column; gap: 0.5rem; max-width: 48rem; }
-  textarea { font: 0.85rem ui-monospace, monospace; }
-  .now { border: 1px solid #8884; border-radius: 0.6rem; padding: 0.8rem 1rem; margin: 1rem 0; }
-  .now.busy { border-color: #2b5fd9; background: #2b5fd90a; }
-  .now h2 { font-size: 1.05rem; margin: 0; display: flex; gap: 0.6rem; align-items: center; }
-  .now h2 small, .now h3 small { font-weight: 400; color: #777; font-size: 0.85rem; }
-  .now p { margin: 0.3rem 0 0; color: #666; }
-  .now h3 { font-size: 0.9rem; margin: 0.9rem 0 0.3rem; }
-  .activity { margin: 0; padding-left: 1.2rem; max-height: 16rem; overflow: auto; font-size: 0.85rem; color: #555; }
-  .activity li.latest { color: #2b5fd9; font-weight: 600; }
-  .pulse { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #2b5fd9; animation: pulse 1.4s ease-out infinite; }
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 #2b5fd9aa; } 100% { box-shadow: 0 0 0 0.6rem #2b5fd900; } }
-  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  .back { color: var(--muted); text-decoration: none; }
+  h1 { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+  .pill { font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 99rem; border: 1px solid var(--line); color: var(--muted); }
+  .pill.amber { color: var(--amber-text); border-color: var(--amber-line); background: var(--amber-bg); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1.2rem; align-items: start; }
+  @media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.8rem; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+  .card.amber { border-color: var(--amber); }
+  .card.busy { border-color: var(--blue); }
+  .card h2 { font-size: 1.05rem; margin: 0 0 0.5rem; display: flex; gap: 0.6rem; align-items: center; }
+  .card h2 small { font-weight: 400; color: var(--muted); font-size: 0.85rem; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.85rem; }
+  .error { color: var(--red); }
+  .ok { color: var(--green); }
+  .warn { color: var(--amber); }
+  .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin-bottom: 0.8rem; }
+  @media (max-width: 700px) { .options { grid-template-columns: 1fr; } }
+  .option { text-align: left; display: flex; flex-direction: column; gap: 0.3rem; padding: 0.8rem; border-radius: 0.6rem; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; font: inherit; }
+  .option[aria-pressed='true'] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+  .option.danger[aria-pressed='true'] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); }
+  .option small { color: var(--muted); }
+  .tag { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .stack { display: flex; flex-direction: column; gap: 0.5rem; }
+  .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  textarea { font: inherit; }
+  .findings { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.6rem; }
+  .findings p { margin: 0.2rem 0; color: var(--muted); }
+  .findings small { color: var(--faint); }
+  .activity { margin: 0.6rem 0 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--muted); }
+  .activity li.latest { color: var(--blue); font-weight: 600; }
+  .journey { list-style: none; margin: 0; padding: 0 0 0 1rem; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 0.7rem; }
+  .journey li { position: relative; display: flex; flex-direction: column; font-size: 0.9rem; }
+  .journey li::before { content: ''; position: absolute; left: -1.38rem; top: 0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--green); }
+  .journey li.bad::before { background: var(--red); }
+  .journey li.now::before { background: var(--blue); }
+  .journey li.now.amber::before { background: var(--amber); }
+  .journey li.now.amber { color: var(--amber); }
+  .journey li.later { color: var(--faint); }
+  .journey li.later::before { background: var(--line); }
+  .journey li.round { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--blue); }
+  .journey li.round::before { display: none; }
+  .journey small { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .journey time { font-size: 0.75rem; color: var(--faint); }
+  h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
 </style>

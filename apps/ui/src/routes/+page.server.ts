@@ -1,7 +1,10 @@
-import { FLOW, listPackages, listProjects, liveActivity, projectStatus, stageOf } from '@factory/app/api';
+import { FLOW, listPackages, listProjects, liveActivity, type PackageRow, stageOf } from '@factory/app/api';
 import { db } from '#lib/server/db.ts';
+import { rounds, why } from '#lib/server/why.ts';
 import type { PageServerLoad } from './$types';
 
+const WEEK = 7 * 24 * 3600 * 1000;
+const MAIN = FLOW.filter((f) => f.kind === 'main').map((f) => f.key);
 export const load: PageServerLoad = async ({ url }) => {
   const projects = await listProjects(db());
   const project = projects.find((p) => p.slug === url.searchParams.get('project'));
@@ -13,48 +16,70 @@ export const load: PageServerLoad = async ({ url }) => {
   const view = url.searchParams.get('view') === 'track' ? 'track' : 'flow';
   const slugs = Object.fromEntries(projects.map((p) => [p.id, p.slug]));
   const now = Date.now();
-  const all = (await listPackages(db(), project?.id)).reverse();
-  const counts = Object.fromEntries(
-    FLOW.map((f) => [f.key, all.filter((p) => stageOf(p.state).key === f.key).length]),
-  );
+  const everything = await listPackages(db());
+  const all = (project ? everything.filter((p) => p.project_id === project.id) : everything).reverse();
+  const byId = new Map(everything.map((p) => [p.id, p]));
+  const active = (p: PackageRow) => !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
+  const key = (p: PackageRow) => stageOf(p.state).key;
+  const open = (p: PackageRow) => stageOf(p.state).kind !== 'end';
+  const counts = Object.fromEntries(FLOW.map((f) => [f.key, all.filter((p) => key(p) === f.key).length]));
   const running = Object.fromEntries(
-    FLOW.map((f) => [
-      f.key,
-      all.some(
-        (p) => stageOf(p.state).key === f.key && p.lease_expires_at && p.lease_expires_at.getTime() > now,
-      ),
-    ]),
+    FLOW.map((f) => [f.key, all.some((p) => key(p) === f.key && active(p))]),
   );
+  const card = (p: PackageRow) => ({
+    id: p.id,
+    project: slugs[p.project_id] ?? '?',
+    title: p.title,
+    stage: key(p),
+    active: active(p),
+    since: p.updated_at,
+  });
+
   // Without a chosen stage: everything still in progress, plus the last few finished ones.
   const shown = stage
-    ? all.filter((p) => stageOf(p.state).key === stage.key)
-    : [
-        ...all.filter((p) => stageOf(p.state).kind !== 'end'),
-        ...all.filter((p) => stageOf(p.state).kind === 'end').slice(0, 5),
-      ];
+    ? all.filter((p) => key(p) === stage.key)
+    : [...all.filter(open), ...all.filter((p) => !open(p)).slice(0, 5)];
   const dataDir = process.env.FACTORY_DATA_DIR;
-  const packages = await Promise.all(
-    shown.slice(0, 50).map(async (p) => {
-      const active = !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
-      const live = active && dataDir ? await liveActivity(dataDir, p.id, 1) : null;
-      return {
-        id: p.id,
-        project: slugs[p.project_id] ?? '?',
-        title: p.title,
-        stage: stageOf(p.state).key,
-        active,
-        since: p.updated_at,
-        last: live?.lines[0] ?? null,
-      };
-    }),
-  );
+  const human = all.filter((p) => stageOf(p.state).kind === 'human');
+  const busy = all.filter(active);
+  const done = all
+    .filter((p) => p.state === 'COMPLETED')
+    .sort((a, b) => (b.completed_at?.getTime() ?? 0) - (a.completed_at?.getTime() ?? 0));
+
   return {
-    status: await projectStatus(db()),
-    projects: projects.map((p) => p.slug),
+    projects: projects.map((p) => ({
+      slug: p.slug,
+      open: everything.filter((e) => e.project_id === p.id && open(e)).length,
+    })),
     filter: { project: project?.slug ?? '', stage: stage?.key ?? '', view },
-    flow: FLOW.map((f) => ({ key: f.key, label: f.label, hint: f.hint, kind: f.kind })),
+    flow: FLOW.map((f) => ({ key: f.key, kind: f.kind })),
+    main: MAIN,
     counts,
     running,
-    packages,
+    kpi: {
+      running: busy.length,
+      waiting: human.length,
+      queue: counts.ready ?? 0,
+      week: done.filter((p) => (p.completed_at?.getTime() ?? 0) > now - WEEK).length,
+    },
+    needs: await Promise.all(human.map(async (p) => ({ ...card(p), why: await why(p) }))),
+    busy: await Promise.all(
+      busy.map(async (p) => ({
+        ...card(p),
+        step: MAIN.indexOf(key(p)) + 1,
+        round: Math.max(1, rounds(p)),
+        live: dataDir ? await liveActivity(dataDir, p.id, 4) : null,
+      })),
+    ),
+    next: all
+      .filter((p) => p.state === 'READY' && !active(p))
+      .reverse()
+      .slice(0, 5)
+      .map((p) => {
+        const dep = p.depends_on_package_id ? byId.get(p.depends_on_package_id) : undefined;
+        return { ...card(p), waitsFor: dep && dep.state !== 'COMPLETED' ? dep.title : null };
+      }),
+    done: done.slice(0, 3).map(card),
+    packages: shown.slice(0, 50).map(card),
   };
 };

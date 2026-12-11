@@ -94,7 +94,7 @@ Kurzformen für den Alltag; `make` ohne Ziel listet alle Ziele.
 | Ziel                              | Was es tut                                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------ |
 | `make up`                         | Postgres und Worker starten, auf dem Mac auch den Host-Worker (macos-Projekte) |
-| `make ui`                         | Web-UI bauen und starten                                                       |
+| `make ui`                         | Web-UI bauen, starten und im Browser öffnen                                    |
 | `make fake`                       | Worker mit Fake-Runner (10 s Ingest) starten                                   |
 | `make down`                       | Alles stoppen, auch die UI; die Daten bleiben                                  |
 | `make ps` / `make logs`           | Container zeigen / Worker-Logs folgen (`S=postgres` für einen anderen Dienst)  |

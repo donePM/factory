@@ -1,5 +1,6 @@
 /** What the web UI may use: read models plus the human actions the CLI offers. */
 export {
+  type AgentStep,
   FLOW,
   IllegalTransitionError,
   RESET_TARGETS,
