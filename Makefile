@@ -17,8 +17,10 @@ up: ## Startet Postgres und Worker, auf dem Mac auch den Host-Worker für macos-
 	docker compose up -d --wait postgres factory-worker
 	@if $(HOST) needed; then $(HOST) up; fi
 
-ui: ## Baut und startet die Web-UI (http://127.0.0.1:8080)
+ui: ## Baut und startet die Web-UI und öffnet sie im Browser
 	$(COMPOSE) up -d --build factory-ui
+	@echo "UI: http://127.0.0.1:8080"
+	@open http://127.0.0.1:8080 2>/dev/null || xdg-open http://127.0.0.1:8080 >/dev/null 2>&1 || true
 
 fake: ## Startet den Worker mit Fake-Runner und 10 s Ingest-Intervall
 	FACTORY_RUNNER=fake INGEST_INTERVAL_SECONDS=10 docker compose up -d postgres factory-worker

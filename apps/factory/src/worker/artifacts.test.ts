@@ -20,5 +20,5 @@ it('reads the newest live log of a package in plain words', async () => {
   await writeFile(old, read('/w/old.md'));
   await writeFile(now, read('/w/src/new.swift'));
   await utimes(old, new Date(1000), new Date(1000));
-  expect((await liveActivity(data, 'p1'))?.lines).toEqual(['liest src/new.swift']);
+  expect((await liveActivity(data, 'p1'))?.lines).toEqual([{ do: 'read', what: 'src/new.swift' }]);
 });

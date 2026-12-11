@@ -1,214 +1,319 @@
 <script lang="ts">
 import { onMount } from 'svelte';
+import { ago, clock, type Key, reason, step, t } from '#lib/i18n.svelte.ts';
 import { invalidateAll } from '$app/navigation';
 
 let { data } = $props();
 
 onMount(() => {
-  const t = setInterval(invalidateAll, 3000);
-  return () => clearInterval(t);
+  const timer = setInterval(invalidateAll, 3000);
+  return () => clearInterval(timer);
 });
 
-const main = $derived(data.flow.filter((f) => f.kind === 'main'));
-const side = $derived(data.flow.filter((f) => f.kind !== 'main' && f.key !== 'done'));
-const done = $derived(data.flow.find((f) => f.key === 'done'));
-const byKey = $derived(Object.fromEntries(data.flow.map((f) => [f.key, f])));
-const chosen = $derived(data.filter.stage ? byKey[data.filter.stage] : undefined);
-// The track: the normal path plus "Fertig".
-const track = $derived([...main, ...(done ? [done] : [])]);
+const label = (k: string) => t(`stage.${k}` as Key);
+const hint = (k: string) => t(`stage.${k}.hint` as Key);
+const kind = $derived(Object.fromEntries(data.flow.map((f) => [f.key, f.kind])));
+const track = $derived([...data.main, 'done']);
+const needs = $derived(data.kpi.waiting);
 
 const href = (over: Partial<typeof data.filter>) => {
   const q = new URLSearchParams(Object.entries({ ...data.filter, ...over }).filter(([, v]) => v));
   if (q.get('view') === 'flow') q.delete('view');
   return `?${q}`;
 };
-const since = (d: Date) => {
-  const m = Math.round((Date.now() - new Date(d).getTime()) / 60000);
-  return m < 1
-    ? 'gerade eben'
-    : m < 60
-      ? `seit ${m} Min.`
-      : m < 1440
-        ? `seit ${Math.round(m / 60)} Std.`
-        : `seit ${Math.round(m / 1440)} Tagen`;
-};
+const pick = (k: string) => href({ stage: data.filter.stage === k ? '' : k });
 const dot = (stage: string, col: string) => {
-  const at = track.findIndex((t) => t.key === stage);
-  const i = track.findIndex((t) => t.key === col);
-  // shortcut: a waiting or stopped task shows no position on the track; the label names its state.
+  const at = track.indexOf(stage);
+  const i = track.indexOf(col);
+  // shortcut: a waiting or stopped task shows no position on the track; the status column names it.
   if (at < 0) return 'none';
   return i < at ? 'past' : i === at ? (stage === 'done' ? 'past' : 'now') : 'next';
 };
+const status = (p: { active: boolean; stage: string }) =>
+  p.active ? t('list.running') : kind[p.stage] === 'end' ? t('list.ended') : t('list.waiting');
 </script>
 
-<p class="intro">
-  So arbeitet die Factory: Jede Aufgabe läuft von links nach rechts durch diese Stationen. Die KI erledigt sie
-  selbstständig; nur bei <b>Freigabe</b> und <b>Braucht Hilfe</b> bist du gefragt. Klick auf eine Station, um ihre Aufgaben zu sehen.
-</p>
+{#snippet station(k: string, n: string, row: number, cls = '')}
+  <a
+    class="st {cls}"
+    class:on={data.filter.stage === k}
+    class:busy={data.running[k]}
+    class:hot={kind[k] === 'human' && data.counts[k] > 0}
+    style:grid-row={row}
+    href={pick(k)}
+    aria-label="{label(k)}: {data.counts[k]}"
+  >
+    <span class="name">{n}{label(k)}</span>
+    <small>{hint(k)}</small>
+    <span class="count">{data.counts[k]}</span>
+    {#if data.running[k]}<span class="pulse" title={t('flow.running')}></span>{/if}
+  </a>
+{/snippet}
+
+<h1>{needs === 0 ? t('home.needs.0') : needs === 1 ? t('home.needs.1') : t('home.needs.n', { n: needs })}</h1>
+<p class="intro">{t('home.intro')}</p>
+
+<ul class="kpis">
+  <li class="blue"><b>{data.kpi.running}</b> {t('kpi.running')}</li>
+  <li class:amber={data.kpi.waiting > 0}><b>{data.kpi.waiting}</b> {t('kpi.waiting')}</li>
+  <li><b>{data.kpi.queue}</b> {t('kpi.queue')}</li>
+  <li class="green"><b>{data.kpi.week}</b> {t('kpi.week')}</li>
+</ul>
 
 <nav class="bar" aria-label="Filter">
   <span class="chips">
-    <a class:on={!data.filter.project} href={href({ project: '' })}>Alle Projekte</a>
-    {#each data.projects as p (p)}<a class:on={data.filter.project === p} href={href({ project: p })}>{p}</a>{/each}
+    <a class:on={!data.filter.project} href={href({ project: '' })}>{t('home.allProjects')}</a>
+    {#each data.projects as p (p.slug)}
+      <a class:on={data.filter.project === p.slug} href={href({ project: p.slug })}>{p.slug}{p.open ? ` · ${p.open}` : ''}</a>
+    {/each}
+    {#if data.filter.project}<a class="settings" href="/projects/{data.filter.project}">{t('home.settings')} →</a>{/if}
   </span>
-  <span class="chips">
-    <a class:on={data.filter.view === 'flow'} href={href({ view: 'flow' })}>Ablauf</a>
-    <a class:on={data.filter.view === 'track'} href={href({ view: 'track' })}>Pro Aufgabe</a>
+  <span class="seg" role="group" aria-label="View">
+    <a aria-current={data.filter.view === 'flow' ? 'true' : undefined} href={href({ view: 'flow' })}>{t('view.flow')}</a>
+    <a aria-current={data.filter.view === 'track' ? 'true' : undefined} href={href({ view: 'track' })}>{t('view.track')}</a>
   </span>
 </nav>
 
-{#if data.filter.view === 'flow'}
-  <ol class="flow">
-    {#each main as s, i (s.key)}
-      <li>
-        <a class="station" class:on={data.filter.stage === s.key} class:busy={data.running[s.key]} href={href({ stage: data.filter.stage === s.key ? '' : s.key })} title={s.hint}>
-          <span class="n">{i + 1}</span>
-          <strong>{s.label}</strong>
-          <span class="count">{data.counts[s.key]}</span>
-          <small>{s.hint}</small>
-          {#if data.running[s.key]}<span class="pulse" aria-label="läuft gerade"></span>{/if}
-        </a>
-      </li>
-    {/each}
-    {#if done}
-      <li>
-        <a class="station end done" class:on={data.filter.stage === 'done'} href={href({ stage: data.filter.stage === 'done' ? '' : 'done' })} title={done.hint}>
-          <span class="n">✓</span><strong>{done.label}</strong><span class="count">{data.counts.done}</span><small>{done.hint}</small>
-        </a>
-      </li>
-    {/if}
-  </ol>
-  <p class="loop">↺ Fällt ein Test oder ein Gutachten durch, geht die Aufgabe automatisch zurück zu <b>Umsetzen</b>.</p>
-  <ul class="side">
-    {#each side as s (s.key)}
-      <li>
-        <a class="station {s.kind}" class:on={data.filter.stage === s.key} class:hot={s.kind === 'human' && data.counts[s.key] > 0} href={href({ stage: data.filter.stage === s.key ? '' : s.key })} title={s.hint}>
-          <strong>{s.kind === 'human' ? '👤 ' : ''}{s.label}</strong><span class="count">{data.counts[s.key]}</span><small>{s.hint}</small>
-        </a>
-      </li>
-    {/each}
-  </ul>
+<div class="cols">
+  <div>
+    {#if data.filter.view === 'flow'}
+      <section class="panel" aria-labelledby="flow-h">
+        <div class="head"><h2 id="flow-h">{t('flow.title')}</h2><span>{t('flow.click')}</span></div>
+        <div class="scroll">
+          <div class="diagram">
+            {#each data.main as k, i (k)}{@render station(k, `${i + 1} · `, i + 1, 'main')}{/each}
+            {@render station('done', '✓ ', data.main.length + 1, 'main end done')}
 
-  <h2>
-    {chosen ? chosen.label : 'In Arbeit'}
-    {#if chosen}<a class="clear" href={href({ stage: '' })}>alle zeigen</a>{/if}
-  </h2>
-  {#if chosen}<p class="hint">{chosen.hint}</p>{/if}
-  <ul class="tasks">
-    {#each data.packages as p (p.id)}
-      <li class:active={p.active}>
-        <a href="/packages/{p.id}">
-          <span class="dot" class:live={p.active} aria-hidden="true"></span>
-          <span class="proj">{p.project}</span>
-          <span class="title">{p.title}</span>
-          <span class="where">{byKey[p.stage]?.label} · {p.active ? 'läuft' : byKey[p.stage]?.kind === 'end' ? 'beendet' : 'wartet'} {since(p.since)}</span>
-          {#if p.last}<span class="last">Die KI {p.last}</span>{/if}
-        </a>
-      </li>
+            <div class="loop" title={t('flow.reworkHint')}><span>↺ {t('flow.rework')}</span></div>
+
+            <div class="edge amber" style:grid-row="3"><span>{t('flow.stuck')} →</span><span>← {t('flow.continue')}</span></div>
+            <div class="side-help" style:grid-row="3">
+              {@render station('escalated', '', 3, 'human')}
+              <span class="down">↓ {t('flow.cancel')}</span>
+            </div>
+            {@render station('stopped', '', 4, 'side end')}
+
+            <div class="edge" style:grid-row="6"><span>→</span></div>
+            <div class="reviewers" style:grid-row="6">
+              <div><b>{t('rev.code')}</b><small>{t('rev.codeHint')}</small></div>
+              <div><b>{t('rev.ux')}</b><small>{t('rev.uxHint')}</small></div>
+            </div>
+
+            <div class="edge amber" style:grid-row="7"><span>{t('flow.risk')} →</span><span>← {t('flow.approved')}</span></div>
+            {@render station('approve', '', 7, 'human')}
+          </div>
+        </div>
+      </section>
+
+      <h2 class="list-h">
+        {data.filter.stage ? label(data.filter.stage) : t('list.inProgress')}
+        {#if data.filter.stage}<a href={href({ stage: '' })}>{t('list.showAll')}</a>{/if}
+      </h2>
+      <ul class="tasks">
+        {#each data.packages as p (p.id)}
+          <li>
+            <a href="/packages/{p.id}" class:live={p.active}>
+              <span class="proj">{p.project}</span>
+              <span class="title">{p.title}</span>
+              <span class="where">{label(p.stage)} · {status(p)} · {ago(p.since)}</span>
+            </a>
+          </li>
+        {:else}
+          <li class="empty">{t('list.empty')}</li>
+        {/each}
+      </ul>
     {:else}
-      <li class="empty">Hier ist gerade nichts.</li>
-    {/each}
-  </ul>
-{:else}
-  <table class="track">
-    <thead>
-      <tr><th>Aufgabe</th>{#each track as t (t.key)}<th title={t.hint}>{t.label}</th>{/each}<th>Stand</th></tr>
-    </thead>
-    <tbody>
-      {#each data.packages as p (p.id)}
-        <tr>
-          <td><a href="/packages/{p.id}"><span class="proj">{p.project}</span> {p.title}</a></td>
-          {#each track as t (t.key)}
-            <td class="cell"><span class="tdot {dot(p.stage, t.key)}" class:live={p.active && dot(p.stage, t.key) === 'now'}></span></td>
-          {/each}
-          <td class="state-text" class:hot={byKey[p.stage]?.kind === 'human'}>
-            {byKey[p.stage]?.kind === 'human' ? '👤 ' : ''}{byKey[p.stage]?.label}<br /><small>{since(p.since)}</small>
-          </td>
-        </tr>
-      {:else}
-        <tr><td colspan={track.length + 2}>Hier ist gerade nichts.</td></tr>
-      {/each}
-    </tbody>
-  </table>
-  <p class="hint">● erledigt · <span class="tdot now inline"></span> hier ist die Aufgabe gerade · ○ kommt noch</p>
-{/if}
+      <section class="panel">
+        <table class="track">
+          <thead>
+            <tr><th>{t('track.task')}</th>{#each track as k (k)}<th title={hint(k)}>{label(k)}</th>{/each}<th>{t('track.state')}</th></tr>
+          </thead>
+          <tbody>
+            {#each data.packages as p (p.id)}
+              <tr>
+                <td><a href="/packages/{p.id}"><span class="proj">{p.project}</span> {p.title}</a></td>
+                {#each track as k (k)}
+                  <td class="cell"><span class="tdot {dot(p.stage, k)}" class:pulse={p.active && dot(p.stage, k) === 'now'}></span></td>
+                {/each}
+                <td class="state-text" class:hot={kind[p.stage] === 'human'}>{label(p.stage)}<br /><small>{ago(p.since)}</small></td>
+              </tr>
+            {:else}
+              <tr><td colspan={track.length + 2}>{t('list.empty')}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+        <p class="legend">{t('track.legend')}</p>
+      </section>
+    {/if}
+  </div>
 
-<h2>Projekte</h2>
-<section class="tiles">
-  {#each data.status as s (s.id)}
-    <article>
-      <h3><a href="/projects/{s.slug}">{s.slug}</a></h3>
-      <dl>
-        <dt>in Arbeit</dt><dd>{s.active}</dd>
-        <dt><a href={href({ project: s.slug, stage: 'approve' })}>wartet auf Freigabe</a></dt><dd class:hot={s.waiting > 0}>{s.waiting}</dd>
-        <dt><a href={href({ project: s.slug, stage: 'escalated' })}>braucht Hilfe</a></dt><dd class:hot={s.escalated > 0}>{s.escalated}</dd>
-        <dt><a href="/suggestions">Vorschläge</a></dt><dd>{s.suggestions}</dd>
-      </dl>
-    </article>
-  {/each}
-</section>
+  <aside>
+    <section>
+      <h2>{t('needs.title')}</h2>
+      {#each data.needs as n (n.id)}
+        <article class="need">
+          <h3>{n.title}</h3>
+          <p class="meta">{n.project} · {n.stage === 'approve' ? t('needs.waiting', { since: ago(n.since) }) : t('needs.stuck', { since: ago(n.since) })}</p>
+          <p>{reason(n.stage, n.why)}</p>
+          <a class="big" href="/packages/{n.id}">{t('needs.decide')}</a>
+        </article>
+      {:else}
+        <p class="quiet">{t('needs.none')}</p>
+      {/each}
+    </section>
+
+    <section>
+      <h2>{t('active.title')}</h2>
+      {#each data.busy as b (b.id)}
+        <article class="card active">
+          <h3><span class="pulse" aria-hidden="true"></span> <a href="/packages/{b.id}">{b.title}</a></h3>
+          <p class="meta">
+            {b.project} · {b.step > 0 ? t('active.step', { i: b.step, n: data.main.length, label: label(b.stage) }) : label(b.stage)} · {t('active.round', { n: b.round })}
+          </p>
+          {#if b.step > 0}
+            <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={b.step}>
+              <span style:width="{(b.step / data.main.length) * 100}%"></span>
+            </div>
+          {/if}
+          {#if b.live?.lines.length}
+            <p class="doing">{t('active.doing')} <small>({clock(b.live.at)})</small></p>
+            <ol class="lines">
+              {#each [...b.live.lines].reverse() as s, i (i)}<li class:latest={i === 0}>{step(s)}</li>{/each}
+            </ol>
+          {/if}
+          <a href="/packages/{b.id}">{t('active.log')} →</a>
+        </article>
+      {:else}
+        <p class="quiet">{t('active.none')}</p>
+      {/each}
+    </section>
+
+    <section>
+      <h2>{t('next.title')}</h2>
+      <ul class="mini">
+        {#each data.next as q (q.id)}
+          <li><a href="/packages/{q.id}">{q.title}</a><small>{q.waitsFor ? t('next.waitsFor', { title: q.waitsFor }) : t('next.ready')}</small></li>
+        {:else}
+          <li class="quiet">{t('next.none')}</li>
+        {/each}
+      </ul>
+    </section>
+
+    {#if data.done.length}
+      <section>
+        <h2>{t('done.title')}</h2>
+        <ul class="mini">
+          {#each data.done as d (d.id)}
+            <li><a href="/packages/{d.id}"><span class="ok">✓</span> {d.title}</a><small>{d.project} · {ago(d.since)}</small></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+  </aside>
+</div>
 
 <style>
-  .intro { max-width: 60rem; color: #555; margin-top: 0; }
-  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; margin: 1rem 0; }
-  .chips { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; }
-  .chips a { padding: 0.3rem 0.8rem; border: 1px solid #8886; border-radius: 999px; color: inherit; text-decoration: none; font-size: 0.9rem; }
-  .chips a.on { background: #2b5fd9; border-color: #2b5fd9; color: #fff; }
+  h1 { font-size: 2rem; margin: 0 0 0.4rem; }
+  h2 { font-size: 1.15rem; margin: 0 0 0.8rem; }
+  h3 { font-size: 1rem; margin: 0; }
+  .intro { color: var(--muted); max-width: 46rem; margin: 0 0 1.5rem; }
+  .kpis { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; }
+  .kpis li { background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; padding: 0.9rem 1rem; color: var(--muted); font-size: 0.9rem; }
+  .kpis b { display: block; font: 700 1.9rem 'Space Grotesk', Inter, sans-serif; color: var(--text); }
+  .kpis .blue b { color: var(--blue-text); }
+  .kpis .amber { border-color: var(--amber-line); background: var(--amber-bg); }
+  .kpis .amber b { color: var(--amber); }
+  .kpis .green b { color: var(--green-text); }
 
-  .flow { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 1.4rem; }
-  .flow li { position: relative; display: flex; }
-  .flow li + li::before { content: '→'; position: absolute; left: -1.15rem; top: 2.2rem; color: #888; }
-  .station { position: relative; display: flex; flex-direction: column; gap: 0.2rem; width: 100%; padding: 0.7rem 0.8rem; border: 1px solid #8885; border-radius: 0.6rem; color: inherit; text-decoration: none; background: #8880; transition: border-color 0.15s, background 0.15s; box-sizing: border-box; min-width: 0; }
-  .station strong { hyphens: auto; overflow-wrap: anywhere; }
-  .station:hover { border-color: #2b5fd9; }
-  .station.on { border-color: #2b5fd9; background: #2b5fd914; box-shadow: 0 0 0 1px #2b5fd9; }
-  .station.busy { border-color: #2b5fd9; }
-  .station .n { font-size: 0.75rem; color: #888; }
-  .station .count { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .station small { color: #777; font-size: 0.75rem; line-height: 1.25; }
-  .station.done .count { color: #1e6b2e; }
-  .station.hot { border-color: #b7791f; background: #b7791f14; }
-  .station.hot .count { color: #b7791f; }
-  .pulse { position: absolute; top: 0.7rem; right: 0.7rem; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #2b5fd9; animation: pulse 1.4s ease-out infinite; }
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 #2b5fd9aa; } 100% { box-shadow: 0 0 0 0.6rem #2b5fd900; } }
-  @media (prefers-reduced-motion: reduce) { .pulse, .dot.live, .tdot.live { animation: none; } }
-  .loop { color: #777; font-size: 0.85rem; margin: 0.6rem 0 0.8rem; }
-  .side { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.8rem; max-width: 48rem; }
+  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.8rem; margin-bottom: 1.2rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+  .chips a { padding: 0.3rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); text-decoration: none; font-size: 0.9rem; }
+  .chips a.on { background: var(--blue-tint); border-color: var(--blue); color: var(--blue-text); }
+  .chips a.settings { border: 0; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg a { padding: 0.3rem 0.9rem; border-radius: 7px; color: var(--muted); text-decoration: none; font-size: 0.9rem; }
+  .seg a[aria-current] { background: var(--surface); color: var(--text); }
 
-  h2 { font-size: 1.1rem; margin: 1.5rem 0 0.3rem; display: flex; gap: 0.8rem; align-items: baseline; }
-  h2 .clear { font-size: 0.85rem; font-weight: 400; }
-  .hint { color: #777; font-size: 0.85rem; margin: 0 0 0.6rem; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 1.5rem; align-items: start; }
+  @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line2); border-radius: 16px; padding: 1.4rem 1.2rem; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  .head span { color: var(--muted); font-size: 0.85rem; }
+  .scroll { overflow-x: auto; }
+
+  /* The diagram: rework loop | main path | edge labels | side branches. */
+  .diagram { display: grid; grid-template-columns: 4.5rem minmax(13rem, 15rem) 6.5rem minmax(12rem, 14rem); grid-auto-rows: minmax(4.6rem, auto); row-gap: 2.2rem; min-width: 38rem; padding: 0.6rem 0; }
+  .st { position: relative; grid-column: 2; display: grid; grid-template-columns: 1fr auto; column-gap: 0.6rem; align-content: center; padding: 0.7rem 0.9rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; color: var(--text); text-decoration: none; box-sizing: border-box; min-width: 0; }
+  .st:hover { border-color: var(--blue); }
+  .st .name { font-weight: 600; hyphens: auto; overflow-wrap: anywhere; }
+  .st small { grid-column: 1; color: var(--muted); font-size: 0.78rem; line-height: 1.3; }
+  .st .count { grid-column: 2; grid-row: 1 / 3; align-self: center; min-width: 2rem; text-align: center; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .st .pulse { position: absolute; top: -0.3rem; right: -0.3rem; }
+  .st.main:not(.end)::after { content: '↓'; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); height: 2.2rem; display: grid; place-items: center; color: var(--faint); font-size: 1.1rem; }
+  .st.busy { border-color: var(--blue); background: var(--blue-tint); }
+  .st.busy .count { border-color: var(--blue); color: var(--blue-text); }
+  .st.on { box-shadow: 0 0 0 2px var(--blue); }
+  .st.human { grid-column: 4; border-style: dashed; border-color: var(--amber-line); }
+  .st.hot { border-style: solid; border-color: var(--amber); background: var(--amber-bg); }
+  .st.hot .count { border-color: var(--amber); color: var(--amber); }
+  .st.done { border-color: var(--green-line); background: var(--green-bg); }
+  .st.done .count { color: var(--green-text); border-color: var(--green-line); }
+  .st.side { grid-column: 4; opacity: 0.85; }
+  .side-help { grid-column: 4; position: relative; display: grid; }
+  .side-help .st { grid-row: auto !important; }
+  .down { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); height: 2.2rem; display: grid; place-items: center; color: var(--faint); font-size: 0.8rem; white-space: nowrap; }
+  .edge { grid-column: 3; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0.2rem; color: var(--faint); font-size: 0.78rem; text-align: center; }
+  .edge.amber { color: var(--amber); }
+  .reviewers { grid-column: 4; display: grid; gap: 0.4rem; }
+  .reviewers div { display: grid; padding: 0.4rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 0.85rem; }
+  .reviewers small { color: var(--muted); font-size: 0.75rem; }
+  .loop { grid-column: 1; grid-row: 3 / 7; margin: 2.3rem 0.4rem 2.3rem 1.2rem; border: 2px dashed var(--blue); border-right: 0; border-radius: 12px 0 0 12px; position: relative; }
+  .loop::before { content: '▸'; position: absolute; top: -0.8rem; right: -0.45rem; color: var(--blue); }
+  .loop span { position: absolute; top: 50%; left: -0.1rem; transform: translate(-50%, -50%) rotate(-90deg); white-space: nowrap; background: var(--panel); padding: 0 0.4rem; color: var(--blue-text); font-size: 0.8rem; }
+
+  .list-h { margin: 1.6rem 0 0.6rem; display: flex; gap: 0.8rem; align-items: baseline; }
+  .list-h a { font: 400 0.85rem Inter, sans-serif; }
   .tasks { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
-  .tasks a { display: grid; grid-template-columns: 1rem auto 1fr auto; column-gap: 0.6rem; align-items: baseline; padding: 0.55rem 0.8rem; border: 1px solid #8884; border-radius: 0.5rem; color: inherit; text-decoration: none; }
-  .tasks a:hover { border-color: #2b5fd9; }
-  .tasks li.active a { border-color: #2b5fd955; background: #2b5fd90a; }
-  .tasks .where { color: #777; font-size: 0.85rem; white-space: nowrap; }
-  .tasks .last { grid-column: 3 / -1; color: #2b5fd9; font-size: 0.85rem; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tasks .empty { color: #888; padding: 0.5rem 0; }
-  .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #aaa; align-self: center; }
-  .dot.live { background: #2b5fd9; animation: pulse 1.4s ease-out infinite; }
-  .proj { font-size: 0.75rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: #8882; color: #555; }
-  .title { font-weight: 500; }
+  .tasks a { display: grid; grid-template-columns: auto 1fr auto; gap: 0.7rem; align-items: baseline; padding: 0.6rem 0.9rem; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; color: var(--text); text-decoration: none; }
+  .tasks a:hover { border-color: var(--blue); }
+  .tasks a.live { border-color: var(--blue); }
+  .tasks .where { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+  .empty, .quiet { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .proj { font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 999px; background: var(--line2); color: var(--muted); }
 
-  .track th { font-size: 0.75rem; font-weight: 500; color: #777; text-align: center; }
+  .track th { font-size: 0.75rem; font-weight: 500; color: var(--muted); text-align: center; }
   .track th:first-child { text-align: left; }
-  .track td.cell { text-align: center; position: relative; }
-  .track td.cell + td.cell::before { content: ''; position: absolute; left: -50%; right: 50%; top: 50%; border-top: 2px solid #8884; z-index: -1; }
-  .track a { color: inherit; text-decoration: none; }
-  .tdot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 2px solid #aaa; background: transparent; }
-  .tdot.past { background: #1e6b2e; border-color: #1e6b2e; }
-  .tdot.now { background: #2b5fd9; border-color: #2b5fd9; }
-  .tdot.live { animation: pulse 1.4s ease-out infinite; }
-  .tdot.none { border-color: #8883; }
-  .tdot.inline { width: 0.6rem; height: 0.6rem; vertical-align: middle; }
+  .track td.cell { text-align: center; }
+  .track a { color: var(--text); text-decoration: none; }
+  .tdot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 2px solid var(--faint); box-sizing: border-box; }
+  .tdot.past { background: var(--green); border-color: var(--green); }
+  .tdot.now { background: var(--blue); border-color: var(--blue); }
+  .tdot.none { border-color: var(--line2); }
   .state-text { font-size: 0.85rem; white-space: nowrap; }
-  .state-text small { color: #888; }
-  .state-text.hot { color: #b7791f; font-weight: 600; }
+  .state-text small { color: var(--muted); }
+  .state-text.hot { color: var(--amber); font-weight: 600; }
+  .legend { color: var(--muted); font-size: 0.8rem; margin: 0.8rem 0 0; }
 
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; }
-  .tiles article { border: 1px solid #8884; border-radius: 0.5rem; padding: 0.75rem 1rem; }
-  .tiles h3 { font-size: 1rem; margin: 0 0 0.5rem; }
-  .tiles dl { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; margin: 0; }
-  .tiles dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
-  .tiles dd.hot { color: #b7791f; font-weight: 600; }
+  aside { display: grid; gap: 1.6rem; }
+  .meta { color: var(--muted); font-size: 0.85rem; margin: 0.2rem 0 0.6rem; }
+  .need { background: var(--amber-bg); border: 1px solid var(--amber-line); border-radius: 14px; padding: 1rem 1.1rem; margin-bottom: 0.8rem; }
+  .need p:not(.meta) { color: var(--amber-text); margin: 0 0 0.9rem; font-size: 0.92rem; }
+  .big { display: block; text-align: center; padding: 0.7rem 1rem; border-radius: 10px; background: var(--amber); color: #1a1206; font-weight: 700; text-decoration: none; }
+  .big:hover { color: #1a1206; filter: brightness(1.08); }
+  .card { background: var(--surface); border: 1px solid var(--line2); border-radius: 14px; padding: 1rem 1.1rem; margin-bottom: 0.8rem; }
+  .card.active { border-color: var(--blue); }
+  .card h3 { display: flex; gap: 0.5rem; align-items: center; }
+  .card h3 a { color: var(--text); text-decoration: none; }
+  .bar-track { height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; margin-bottom: 0.8rem; }
+  .bar-track span { display: block; height: 100%; background: var(--blue); }
+  .doing { font-size: 0.8rem; color: var(--muted); margin: 0 0 0.3rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .lines { list-style: none; padding: 0; margin: 0 0 0.8rem; font-size: 0.88rem; color: var(--muted); display: grid; gap: 0.2rem; }
+  .lines li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lines li.latest { color: var(--blue-text); font-weight: 600; }
+  .mini { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
+  .mini li { display: grid; padding: 0.55rem 0.8rem; background: var(--surface); border: 1px solid var(--line2); border-radius: 10px; }
+  .mini li.quiet { background: none; border: 0; padding: 0; }
+  .mini a { color: var(--text); text-decoration: none; }
+  .mini small { color: var(--muted); font-size: 0.8rem; }
+  .ok { color: var(--green); }
 </style>

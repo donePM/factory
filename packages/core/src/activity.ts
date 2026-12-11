@@ -95,30 +95,36 @@ const short = (path: unknown) =>
     .join('/');
 const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
-function toolLine(name: string, input: Record<string, unknown>): string {
+/** One readable step of the agent; the UI words it in the chosen language. */
+export type AgentStep = {
+  do: 'note' | 'read' | 'search' | 'edit' | 'write' | 'run' | 'todo' | 'tool' | 'done' | 'error';
+  what?: string;
+};
+
+function toolStep(name: string, input: Record<string, unknown>): AgentStep {
   switch (name) {
     case 'Read':
-      return `liest ${short(input.file_path)}`;
+      return { do: 'read', what: short(input.file_path) };
     case 'Grep':
     case 'Glob':
-      return `sucht nach „${clip(String(input.pattern ?? ''), 60)}“`;
+      return { do: 'search', what: clip(String(input.pattern ?? ''), 60) };
     case 'Edit':
     case 'MultiEdit':
-      return `ändert ${short(input.file_path)}`;
+      return { do: 'edit', what: short(input.file_path) };
     case 'Write':
-      return `schreibt ${short(input.file_path)}`;
+      return { do: 'write', what: short(input.file_path) };
     case 'Bash':
-      return `führt aus: ${clip(String(input.description || input.command || ''), 80)}`;
+      return { do: 'run', what: clip(String(input.description || input.command || ''), 80) };
     case 'TodoWrite':
-      return 'aktualisiert die Aufgabenliste';
+      return { do: 'todo' };
     default:
-      return `nutzt ${name}`;
+      return { do: 'tool', what: name };
   }
 }
 
-/** Readable last n steps of a `claude -p --output-format stream-json` log; unknown lines are skipped. */
-export function agentActivity(streamJson: string, n = 30): string[] {
-  const out: string[] = [];
+/** Last n steps of a `claude -p --output-format stream-json` log, newest last; unknown lines are skipped. */
+export function agentActivity(streamJson: string, n = 30): AgentStep[] {
+  const out: AgentStep[] = [];
   for (const raw of streamJson.split('\n')) {
     let ev: { type?: string; is_error?: boolean; message?: { content?: unknown } };
     try {
@@ -126,7 +132,7 @@ export function agentActivity(streamJson: string, n = 30): string[] {
     } catch {
       continue;
     }
-    if (ev.type === 'result') out.push(ev.is_error ? 'ist mit einem Fehler gestoppt' : 'ist fertig');
+    if (ev.type === 'result') out.push({ do: ev.is_error ? 'error' : 'done' });
     if (ev.type !== 'assistant' || !Array.isArray(ev.message?.content)) continue;
     for (const c of ev.message.content as {
       type?: string;
@@ -135,9 +141,9 @@ export function agentActivity(streamJson: string, n = 30): string[] {
       input?: unknown;
     }[]) {
       if (c.type === 'text' && c.text?.trim())
-        out.push(`notiert: ${clip(c.text.trim().split('\n')[0] ?? '')}`);
+        out.push({ do: 'note', what: clip(c.text.trim().split('\n')[0] ?? '') });
       if (c.type === 'tool_use' && c.name)
-        out.push(toolLine(c.name, (c.input ?? {}) as Record<string, unknown>));
+        out.push(toolStep(c.name, (c.input ?? {}) as Record<string, unknown>));
     }
   }
   return out.slice(-n);

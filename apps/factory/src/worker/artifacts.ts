@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { agentActivity } from '@factory/core';
+import { type AgentStep, agentActivity } from '@factory/core';
 import { artifactDir } from './paths.ts';
 
 const TAIL_LINES = 200;
@@ -30,7 +30,7 @@ export async function liveActivity(
   dataDir: string,
   packageId: string,
   lines = 30,
-): Promise<{ lines: string[]; at: Date } | null> {
+): Promise<{ lines: AgentStep[]; at: Date } | null> {
   const dir = artifactDir(dataDir, packageId);
   const files = (await readdir(dir).catch(() => [])).filter((f) => f.endsWith('.live'));
   const stats = await Promise.all(files.map(async (f) => ({ f, at: (await stat(join(dir, f))).mtime })));

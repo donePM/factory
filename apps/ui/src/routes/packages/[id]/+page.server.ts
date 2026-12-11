@@ -3,7 +3,9 @@ import {
   approvePackage,
   cancelPackage,
   diffStat,
+  FLOW,
   findPackage,
+  listPackages,
   listReviews,
   listTransitions,
   liveActivity,
@@ -18,6 +20,7 @@ import {
 import { error, fail } from '@sveltejs/kit';
 import { act } from '#lib/server/act.ts';
 import { actor, db } from '#lib/server/db.ts';
+import { findingsOf, rounds, why } from '#lib/server/why.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -26,12 +29,30 @@ export const load: PageServerLoad = async ({ params }) => {
   const hasWorktree = pkg.worktree_path !== null && existsSync(pkg.worktree_path);
   const stage = stageOf(pkg.state);
   const dataDir = process.env.FACTORY_DATA_DIR;
+  const transitions = await listTransitions(db(), pkg.id);
+  const open = (s: typeof pkg.state) => stageOf(s).kind !== 'end';
   return {
     pkg,
-    stage: { label: stage.label, hint: stage.hint, kind: stage.kind },
+    stage: { key: stage.key, kind: stage.kind },
+    main: FLOW.filter((f) => f.kind === 'main').map((f) => f.key),
     active: !!pkg.lease_expires_at && pkg.lease_expires_at.getTime() > Date.now(),
     live: dataDir ? await liveActivity(dataDir, pkg.id) : null,
-    transitions: await listTransitions(db(), pkg.id),
+    why: await why(pkg, transitions),
+    round: rounds(pkg),
+    findings: findingsOf(transitions.findLast((t) => findingsOf(t).length > 0)),
+    dependents: (await listPackages(db(), pkg.project_id))
+      .filter((d) => d.depends_on_package_id === pkg.id && open(d.state))
+      .map((d) => d.title),
+    // Each entry is the step that just ended (from_state) and how it ended (reason_code).
+    journey: transitions.map((t) => ({
+      id: t.id,
+      stage: t.from_state ? stageOf(t.from_state).key : 'ready',
+      code: t.reason_code,
+      summary: t.summary,
+      at: t.created_at,
+      roundStart: t.to_state === 'IMPLEMENTING',
+    })),
+    transitions,
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree
