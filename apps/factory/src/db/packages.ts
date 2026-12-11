@@ -389,6 +389,16 @@ export async function listTransitions(db: Db, packageId: string): Promise<Transi
   return rows;
 }
 
+/** Findings a gate (SECURITY_REVIEW or REVIEWING) sent back in earlier rounds, oldest first. */
+export async function earlierFindings(db: Db, packageId: string, gate: PackageState): Promise<unknown[]> {
+  const { rows } = await db.query<{ f: unknown }>(
+    `SELECT jsonb_array_elements(context_payload_json->'findings') AS f FROM state_transitions
+      WHERE package_id = $1 AND from_state = $2 AND to_state IN ('IMPLEMENTING', 'ESCALATED') ORDER BY id`,
+    [packageId, gate],
+  );
+  return rows.map((r) => r.f);
+}
+
 /**
  * The newest transition into IMPLEMENTING carries the re-loop context for the next coder run.
  * INFRA_ERROR retries are skipped so they do not hide the real reason.

@@ -192,6 +192,15 @@ esac
       dependencyFiles: ['composer.lock'],
     });
     for (const s of ['Fix login', '+x', 'composer.lock', 'CRITICAL']) expect(p).toContain(s);
+    expect(p).not.toContain('Earlier rounds');
+    const again = securityPrompt({
+      packageId: 'p1',
+      title: 't',
+      diff: '+x',
+      dependencyFiles: [],
+      earlier: [{ category: 'XSS' }],
+    });
+    for (const s of ['Earlier rounds', '"XSS"', 'one pass']) expect(again).toContain(s);
   });
 
   it('claude runner gives the security reviewer only read-only tools', async () => {

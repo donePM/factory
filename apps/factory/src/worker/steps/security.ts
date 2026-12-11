@@ -1,5 +1,5 @@
 import { SecurityOutputSchema, securityVerdict } from '@factory/core';
-import { counters, recordUsage, transition } from '../../db/packages.ts';
+import { counters, earlierFindings, recordUsage, transition } from '../../db/packages.ts';
 import { finishReview, startReview } from '../../db/reviews.ts';
 import { git } from '../../git/exec.ts';
 import { branchDiff, changedFiles } from '../../git/worktree.ts';
@@ -32,6 +32,7 @@ export const security: Step = async (ctx, pkg) => {
         title: pkg.title,
         diff: await branchDiff(wt, pkg.target_branch),
         dependencyFiles: files.filter((f) => DEPENDENCY_FILE.test(f)),
+        earlier: await earlierFindings(pool, pkg.id, 'SECURITY_REVIEW'),
       },
       {
         cwd: wt,
