@@ -236,6 +236,7 @@ const en = {
   'toast.shown': 'Project shown again',
   'toast.deleted': 'Project deleted',
   'home.hidden': 'Hidden:',
+  'home.unhide': 'Show',
 } as const;
 
 export type Key = keyof typeof en;
@@ -478,6 +479,7 @@ const de: Record<Key, string> = {
   'toast.shown': 'Projekt wieder eingeblendet',
   'toast.deleted': 'Projekt gelöscht',
   'home.hidden': 'Ausgeblendet:',
+  'home.unhide': 'Einblenden',
 };
 
 export type Lang = 'en' | 'de';
