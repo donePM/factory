@@ -1,6 +1,7 @@
 export * from './activity.ts';
 export * from './automerge.ts';
 export * from './budgets.ts';
+export * from './ci.ts';
 export * from './contracts.ts';
 export * from './gates.ts';
 export * from './ingest.ts';

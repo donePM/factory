@@ -14,6 +14,8 @@ import { drain, fileBlock, reasons, setupProject, stateOf, workerDeps } from './
 
 const HOUR = 3_600_000;
 
+const GREEN = { check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }] };
+
 describe('ingest e2e (fetch stub, real Postgres)', () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   let pool: pg.Pool;
@@ -81,6 +83,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     ];
     const urls: string[] = [];
     const stub: typeof fetch = async (url) => {
+      if (String(url).includes('/check-runs')) return Response.json(GREEN);
       urls.push(String(url));
       return Response.json(page);
     };
@@ -222,6 +225,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       const path = new URL(String(url)).pathname;
       if (init?.method === 'GET' || !init?.method) {
         if (path === '/repos/o/r/pulls') return Response.json([pr(20), pr(21)]);
+        if (path.endsWith('/check-runs')) return Response.json(GREEN);
       }
       calls.push(`${init?.method} ${path} ${init?.body ?? ''}`);
       return Response.json({ number: 1, html_url: 'https://github.com/o/r/pull/1', state: 'open' });
@@ -351,7 +355,8 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       updated_at: `2026-12-01T10:0${n}:00Z`,
     });
     let page = [issue(1, 'bot'), issue(2, 'bot'), issue(3, 'bot')];
-    const stub: typeof fetch = async () => Response.json(page);
+    const stub: typeof fetch = async (url) =>
+      String(url).includes('/check-runs') ? Response.json(GREEN) : Response.json(page);
     const deps = {
       ...workerDeps(pool, env.dataDir),
       github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
@@ -417,8 +422,14 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
           return Response.json({
             total_count: 2,
             check_runs: [
-              { name: 'lint', conclusion: 'failure', output: { title: '2 lint errors in src/app.txt' } },
-              { name: 'test', conclusion: 'success', output: { title: 'ok' } },
+              {
+                id: 1,
+                name: 'lint',
+                status: 'completed',
+                conclusion: 'failure',
+                output: { title: '2 lint errors in src/app.txt' },
+              },
+              { id: 2, name: 'test', status: 'completed', conclusion: 'success', output: { title: 'ok' } },
             ],
           });
       }
