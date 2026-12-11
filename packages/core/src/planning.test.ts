@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PlannerOutputSchema } from './contracts.ts';
-import { subSlices } from './planning.ts';
+import { replan, subSlices } from './planning.ts';
 
 describe('PRD planning', () => {
   const slice = (n: number) => ({ title: `Part ${n}`, plan_markdown: `do ${n}`, estimated_files: [`f${n}`] });
@@ -21,9 +21,26 @@ describe('PRD planning', () => {
     expect(() => plan(20, 1001)).toThrow();
   });
 
-  it('splits only when the plan exceeds max_files and names at least two slices', () => {
-    expect(subSlices(plan(8, 2), 8)).toBeNull();
-    expect(subSlices(plan(9, 1), 8)).toBeNull();
-    expect(subSlices(plan(9, 2), 8)?.map((s) => s.title)).toEqual(['Part 1', 'Part 2']);
+  const size = { max_files: 8, max_lines_changed: 400 };
+  const est = (files: number, lines?: number) => ({
+    estimated_files: Array.from({ length: files }, (_, i) => `f${i}`),
+    estimated_lines: lines,
+  });
+
+  it('splits only when the plan exceeds max_files or max_lines_changed and names at least two slices', () => {
+    expect(subSlices(plan(8, 2), size)).toBeNull();
+    expect(subSlices(plan(9, 1), size)).toBeNull();
+    expect(subSlices(plan(9, 2), size)?.map((s) => s.title)).toEqual(['Part 1', 'Part 2']);
+    expect(subSlices({ ...plan(3, 2), estimated_lines: 400 }, size)).toBeNull();
+    expect(subSlices({ ...plan(3, 2), estimated_lines: 830 }, size)).toHaveLength(2);
+  });
+
+  it('plans a slice again only while it is too big and smaller than its parent', () => {
+    expect(replan(est(9, 100), est(12, 100), size)).toBe(true);
+    expect(replan(est(3, 600), est(9, 830), size)).toBe(true);
+    expect(replan(est(3, 300), est(9, 830), size)).toBe(false);
+    // Fewer files but more lines does not count as smaller: no endless loop.
+    expect(replan(est(8, 900), est(9, 830), size)).toBe(false);
+    expect(replan(est(9, 830), est(9, 830), size)).toBe(false);
   });
 });

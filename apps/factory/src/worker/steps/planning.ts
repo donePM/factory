@@ -1,4 +1,4 @@
-import { PlannerOutputSchema, packageScope, subSlices } from '@factory/core';
+import { PlannerOutputSchema, packageScope, replan, subSlices } from '@factory/core';
 import { recordUsage, transition } from '../../db/packages.ts';
 import { insertSubSlices, packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
@@ -12,14 +12,14 @@ import { startInScope } from './ready.ts';
 
 /**
  * PLANNING → IMPLEMENTING with the execution plan (→ READY with SCOPE_WAIT on a scope overlap), or → CANCELLED (SPLIT) with one PRD_FEATURE
- * package per sub-slice when the plan exceeds pr_size_guardrails.max_files (doc 03 §3). A slice still
- * above max_files goes back to PLANNING with its plan as brief; one that cannot shrink is accepted.
+ * package per sub-slice when the plan exceeds pr_size_guardrails (files or estimated lines, doc 03 §3).
+ * A slice still too big goes back to PLANNING with its plan as brief; one that cannot shrink is accepted.
  * A failed planner run throws: the worker's infra retry handles it.
  */
 export const planning: Step = async (ctx, pkg) => {
   const { cfg, pool, project, signal } = ctx;
   const { bare, wt } = await openWorkspace(ctx, pkg);
-  const maxFiles = project.policy.pr_and_integration.pr_size_guardrails.max_files;
+  const size = project.policy.pr_and_integration.pr_size_guardrails;
   const res = await ctx.runner.runPlanner(
     {
       packageId: pkg.id,
@@ -28,7 +28,8 @@ export const planning: Step = async (ctx, pkg) => {
         title: w.title,
         body: w.body_markdown ?? '',
       })),
-      maxFiles,
+      maxFiles: size.max_files,
+      maxLines: size.max_lines_changed,
       brief: pkg.slice_brief_markdown ?? undefined,
     },
     {
@@ -52,23 +53,19 @@ export const planning: Step = async (ctx, pkg) => {
     estimated_files_json: out.estimated_files,
     ux_relevant: out.ux_relevant,
   };
-  const slices = subSlices(out, maxFiles);
+  const slices = subSlices(out, size);
   if (slices) {
     await transition(pool, {
       pkg,
       to: 'CANCELLED',
       workerId: cfg.workerId,
       reasonCode: 'SPLIT',
-      summary: `split into ${slices.length} sub-slices: ${out.estimated_files.length} files > max_files ${maxFiles}`,
+      summary: `split into ${slices.length} sub-slices: ${out.estimated_files.length} files, ~${out.estimated_lines ?? '?'} lines (max ${size.max_files} files, ${size.max_lines_changed} lines)`,
       context: { slices: slices.map((s) => s.title), log_path: art.path },
       patch,
       also: async (client, parent) => {
         // Still too big: plan again, but only while each split shrinks it (no endless loop).
-        const parts = slices.map((s) => ({
-          ...s,
-          replan:
-            s.estimated_files.length > maxFiles && s.estimated_files.length < out.estimated_files.length,
-        }));
+        const parts = slices.map((s) => ({ ...s, replan: replan(s, out, size) }));
         await insertSubSlices(client, parent, parts, out.ux_relevant, cfg.workerId);
       },
     });

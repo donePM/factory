@@ -260,11 +260,18 @@ esac
   it('puts the plan into the coder prompt and the split rule into the planner prompt', () => {
     expect(coderPrompt(input({ plan: 'step one' }))).toContain('## Plan\n\nstep one');
     expect(coderPrompt(input())).not.toContain('## Plan');
-    const p = plannerPrompt({ packageId: 'p1', title: 'Profile', workItems: input().workItems, maxFiles: 8 });
+    const p = plannerPrompt({
+      packageId: 'p1',
+      title: 'Profile',
+      workItems: input().workItems,
+      maxFiles: 8,
+      maxLines: 400,
+    });
     for (const s of [
       'Profile',
       'Make it work.',
-      'more than 8 files',
+      'more than 8 files or changes more than 400 lines',
+      'security-sensitive code',
       'split_recommendations',
       'work items below set the scope',
     ]) {
@@ -282,7 +289,7 @@ esac
     );
     await chmod(bin, 0o755);
     const res = await new ClaudeCodeRunner({ bin }).runPlanner(
-      { packageId: 'p1', title: 't', workItems: [], maxFiles: 8 },
+      { packageId: 'p1', title: 't', workItems: [], maxFiles: 8, maxLines: 400 },
       { cwd: dir, signal, timeoutMs: 5000 },
     );
     expect(res).toMatchObject({ ok: true, output: { ...plan, split_recommendations: [] } });
