@@ -18,5 +18,6 @@ describe('ciState', () => {
     expect(ci).toMatchObject({ state: 'failed', failed: [{ name: 'test' }] });
     expect(ciState([run('x', 'completed', 'timed_out')]).state).toBe('failed');
     expect(ciState([run('test', 'completed', 'cancelled')]).state).toBe('pending');
+    expect(ciState([{ ...run('test', 'completed', 'cancelled'), noRunner: true }]).state).toBe('passed');
   });
 });

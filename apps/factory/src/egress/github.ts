@@ -65,6 +65,9 @@ const PrSchema = z.object({
 });
 export type Pr = z.infer<typeof PrSchema>;
 
+const AnnotationsSchema = z.array(z.object({ message: z.string() }));
+const NO_RUNNER = 'was not acquired by Runner';
+
 const CheckRunsSchema = z.object({
   check_runs: z.array(
     z.object({
@@ -72,7 +75,9 @@ const CheckRunsSchema = z.object({
       name: z.string(),
       status: z.string(),
       conclusion: z.string().nullable(),
-      output: z.object({ title: z.string().nullable().optional() }).optional(),
+      output: z
+        .object({ title: z.string().nullable().optional(), annotations_count: z.number().int().optional() })
+        .optional(),
       app: z.object({ slug: z.string() }).nullable().optional(),
     }),
   ),
@@ -144,13 +149,23 @@ export function githubClient(deps: GithubDeps) {
       const res = CheckRunsSchema.parse(
         await call('GET', `/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
       );
-      return res.check_runs.map((c) => ({
-        name: c.name,
-        status: c.status,
-        conclusion: c.conclusion,
-        title: c.output?.title,
-        job: c.app?.slug === 'github-actions' ? c.id : undefined,
-      }));
+      // Only a cancelled run with annotations can be a job without a runner: one extra call for those.
+      const noRunner = async (c: (typeof res.check_runs)[number]) =>
+        c.conclusion === 'cancelled' &&
+        (c.output?.annotations_count ?? 0) > 0 &&
+        AnnotationsSchema.parse(await call('GET', `/repos/${repo}/check-runs/${c.id}/annotations`)).some(
+          (a) => a.message.includes(NO_RUNNER),
+        );
+      return Promise.all(
+        res.check_runs.map(async (c) => ({
+          name: c.name,
+          status: c.status,
+          conclusion: c.conclusion,
+          title: c.output?.title,
+          job: c.app?.slug === 'github-actions' ? c.id : undefined,
+          noRunner: await noRunner(c),
+        })),
+      );
     },
     /** Plain-text log of an Actions job (GitHub redirects to a signed URL; fetch drops the token there). */
     async jobLog(repo: string, job: number): Promise<string> {

@@ -643,6 +643,9 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       if (sha) {
         first ??= sha;
         if (sha !== first) return Response.json(GREEN);
+        // Hours on the CI queue: neither the wait nor the new round may hit the package timeout.
+        if (polls === 0)
+          await pool.query("UPDATE execution_packages SET started_at = now() - interval '2 hours'");
         const run = { id: 42, name: 'test', app: { slug: 'github-actions' } };
         return Response.json({
           check_runs: [
@@ -675,6 +678,38 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       '## test: failure\n\nError: expected fixed, got broken',
     );
     expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
+  });
+
+  it('16e: merges when GitHub cancelled the CI job for lack of a runner', async () => {
+    env = await setupProject(pool);
+    const stub: typeof fetch = async (url) => {
+      const path = String(url).replace('https://api.github.com', '');
+      if (path.includes('/check-runs?'))
+        return Response.json({
+          check_runs: [
+            {
+              id: 7,
+              name: 'test',
+              status: 'completed',
+              conclusion: 'cancelled',
+              output: { annotations_count: 1 },
+            },
+          ],
+        });
+      if (path === '/repos/o/r/check-runs/7/annotations')
+        return Response.json([
+          { message: 'The job was not acquired by Runner of type hosted even after multiple attempts' },
+        ]);
+      return Response.json({});
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Add file', fileBlock('src/new.txt', 'hello\n'));
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    expect(await env.remote.show('main', 'src/new.txt')).toBe('hello');
   });
 
   it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {
