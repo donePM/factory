@@ -14,7 +14,7 @@ import { type Db, withTx } from './pool.ts';
 export type PackageRow = {
   id: string;
   project_id: string;
-  depends_on_package_id: string | null;
+  depends_on_package_ids: string[];
   parent_package_id: string | null;
   loop_type: 'SMALL_TASK' | 'PRD_FEATURE' | 'DEPENDABOT_BATCH' | 'PR_REMEDIATION';
   title: string;
@@ -122,8 +122,8 @@ export async function claimNext(
        WHERE p.state = ANY($3::text[])
          AND p.available_at <= now()
          AND (p.lease_expires_at IS NULL OR p.lease_expires_at < now())
-         AND (p.depends_on_package_id IS NULL OR EXISTS (
-               SELECT 1 FROM execution_packages d WHERE d.id = p.depends_on_package_id AND d.state = 'COMPLETED'))
+         AND NOT EXISTS (SELECT 1 FROM execution_packages d
+                          WHERE d.id = ANY (p.depends_on_package_ids) AND d.state <> 'COMPLETED')
        ORDER BY p.available_at, p.created_at
        LIMIT 1
        FOR UPDATE OF p SKIP LOCKED

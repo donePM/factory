@@ -75,8 +75,10 @@ export const load: PageServerLoad = async ({ url }) => {
       .reverse()
       .slice(0, 5)
       .map((p) => {
-        const dep = p.depends_on_package_id ? byId.get(p.depends_on_package_id) : undefined;
-        return { ...card(p), waitsFor: dep && dep.state !== 'COMPLETED' ? dep.title : null };
+        const open = p.depends_on_package_ids
+          .flatMap((id) => byId.get(id) ?? [])
+          .filter((d) => d.state !== 'COMPLETED');
+        return { ...card(p), waitsFor: open.length ? open.map((d) => d.title).join(', ') : null };
       }),
     done: done.slice(0, 3).map(card),
     // Packages list: running and help-needed ones open, waiting ones (backlog) and finished ones folded away.

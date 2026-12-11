@@ -39,7 +39,6 @@ export const load: PageServerLoad = async ({ params }) => {
   const open = (s: typeof pkg.state) => stageOf(s).kind !== 'end';
   const project = await findProject(db(), pkg.project_id);
   const siblings = await listPackages(db(), pkg.project_id);
-  const dep = siblings.find((d) => d.id === pkg.depends_on_package_id);
   return {
     pkg,
     tokenBudget: parsePolicy(project?.policy_json).budgets.max_tokens_per_package ?? null,
@@ -51,9 +50,11 @@ export const load: PageServerLoad = async ({ params }) => {
     round: rounds(pkg),
     findings: findingsOf(transitions.findLast((t) => findingsOf(t).length > 0)),
     dependents: siblings
-      .filter((d) => d.depends_on_package_id === pkg.id && open(d.state))
+      .filter((d) => d.depends_on_package_ids.includes(pkg.id) && open(d.state))
       .map((d) => d.title),
-    dependsOn: dep ? [{ id: dep.id, title: dep.title, ...pick(stageOf(dep.state)) }] : [],
+    dependsOn: siblings
+      .filter((d) => pkg.depends_on_package_ids.includes(d.id))
+      .map((d) => ({ id: d.id, title: d.title, ...pick(stageOf(d.state)) })),
     // Each entry is the step that just ended (from_state) and how it ended (reason_code).
     journey: transitions.map((t) => ({
       id: t.id,

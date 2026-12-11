@@ -23,8 +23,8 @@ export const PlannerOutputSchema = z.object({
         plan_markdown: z.string().min(1),
         estimated_files: z.array(z.string()),
         estimated_lines: z.number().int().nonnegative().optional(),
-        /** Index of an earlier slice this one builds on; without it the slice can run in parallel. */
-        after: z.number().int().min(0).optional(),
+        /** Indexes of earlier slices this one builds on; without it the slice can run in parallel. */
+        after: z.union([z.number().int().min(0), z.array(z.number().int().min(0))]).optional(),
       }),
     )
     // shortcut: a safety cap only; raise it if a PRD ever needs more slices.
