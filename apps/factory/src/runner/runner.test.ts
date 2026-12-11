@@ -252,7 +252,13 @@ esac
     expect(coderPrompt(input({ plan: 'step one' }))).toContain('## Plan\n\nstep one');
     expect(coderPrompt(input())).not.toContain('## Plan');
     const p = plannerPrompt({ packageId: 'p1', title: 'Profile', workItems: input().workItems, maxFiles: 8 });
-    for (const s of ['Profile', 'Make it work.', 'more than 8 files', 'split_recommendations']) {
+    for (const s of [
+      'Profile',
+      'Make it work.',
+      'more than 8 files',
+      'split_recommendations',
+      'work items below set the scope',
+    ]) {
       expect(p).toContain(s);
     }
   });
