@@ -132,15 +132,19 @@ export async function initProject(pool: pg.Pool, dir: string, { ask, log }: Init
   if (!repoUrl) {
     const repo = await ask(
       'remote',
-      'GitHub-Repo anlegen (privat, gh repo create); Name oder - für keins',
+      'GitHub-Repo anlegen (privat, gh repo create); Name, org/name oder - für keins',
       slug,
     );
     if (repo !== '-') {
-      await execa(
+      // Without the factory's GITHUB_TOKEN from .env: gh then uses the user's own login.
+      const { GITHUB_TOKEN: _a, GH_TOKEN: _b, ...env } = process.env;
+      const res = await execa(
         'gh',
         ['repo', 'create', repo, '--private', '--source', dir, '--remote', 'origin', '--push'],
-        { stdio: 'inherit' },
+        { stdio: 'inherit', env, extendEnv: false, reject: false },
       );
+      if (res.failed)
+        throw new HumanActionError(`gh repo create ${repo} failed, see above (gh auth status?)`);
       repoUrl = (await git(dir, ['remote', 'get-url', 'origin'])).stdout;
     } else {
       repoUrl = await ask('repo-url', 'Git-URL, die der Worker klont', '');
