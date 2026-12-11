@@ -200,7 +200,7 @@ const status = (p: { active: boolean; stage: string }) =>
           </p>
           {#if b.step > 0}
             <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={b.step}>
-              {#each data.main as _, i (i)}<span class:done={i < b.step}></span>{/each}
+              {#each data.main as _, i (i)}<span class:done={i < b.step - 1} class:now={i === b.step - 1} class:still={!b.active}></span>{/each}
             </div>
           {/if}
           {#if b.live?.lines.length}
@@ -329,6 +329,11 @@ const status = (p: { active: boolean; stage: string }) =>
   .bar-track { display: flex; gap: 4px; margin-bottom: 0.8rem; }
   .bar-track span { flex: 1; height: 6px; border-radius: 3px; background: var(--line2); }
   .bar-track span.done { background: var(--blue); }
+  /* The running step: a light sweeps back and forth; while it waits, it stays half lit. */
+  .bar-track span.now { background: linear-gradient(90deg, var(--line2) 20%, var(--blue) 50%, var(--line2) 80%); background-size: 300% 100%; animation: sweep 1.4s ease-in-out infinite alternate; }
+  .bar-track span.now.still { background: var(--blue); opacity: 0.45; animation: none; }
+  @keyframes sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .bar-track span.now { animation: none; background: var(--blue); opacity: 0.45; } }
   .doing { font-size: 0.8rem; color: var(--muted); margin: 0 0 0.3rem; text-transform: uppercase; letter-spacing: 0.04em; }
   .lines { list-style: none; padding: 0; margin: 0 0 0.8rem; font-size: 0.88rem; color: var(--muted); display: grid; gap: 0.2rem; }
   .lines li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

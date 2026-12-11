@@ -111,7 +111,7 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   {:else}<span class="pill">{t(`stage.${stage}` as Key)}</span>{/if}
   {#if at > 0}
     <span class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={at} aria-label={t('active.step', { i: at, n: data.main.length, label: t(`stage.${stage}` as Key) })}>
-      {#each data.main as _, i (i)}<span class:done={i < at}></span>{/each}
+      {#each data.main as _, i (i)}<span class:done={i < at - 1} class:now={i === at - 1} class:still={!data.active}></span>{/each}
     </span>
   {/if}
 </h1>
@@ -381,6 +381,11 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .bar-track { display: flex; gap: 4px; margin-left: auto; width: 14rem; }
   .bar-track span { flex: 1; height: 6px; border-radius: 3px; background: var(--line2); }
   .bar-track span.done { background: var(--blue); }
+  /* The running step: a light sweeps back and forth; while it waits, it stays half lit. */
+  .bar-track span.now { background: linear-gradient(90deg, var(--line2) 20%, var(--blue) 50%, var(--line2) 80%); background-size: 300% 100%; animation: sweep 1.4s ease-in-out infinite alternate; }
+  .bar-track span.now.still { background: var(--blue); opacity: 0.45; animation: none; }
+  @keyframes sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .bar-track span.now { animation: none; background: var(--blue); opacity: 0.45; } }
   .pill { font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 99rem; border: 1px solid var(--line); color: var(--muted); }
   .pill.amber { color: var(--amber-text); border-color: var(--amber-line); background: var(--amber-bg); }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1.2rem; align-items: start; }
