@@ -661,7 +661,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       'AGENT_DONE',
     ]);
     expect(deps.runner.plannerCalls).toHaveLength(1);
-    expect(deps.runner.plannerCalls[0]?.maxFiles).toBe(8);
+    expect(deps.runner.plannerCalls[0]).toMatchObject({ maxFiles: 8, maxLines: 400 });
     expect(deps.runner.calls[0]?.plan).toContain('Profile');
     expect(await getPackage(pool, pkg.id)).toMatchObject({
       execution_plan_markdown: expect.stringContaining('Profile'),

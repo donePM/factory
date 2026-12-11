@@ -12,6 +12,8 @@ export type CoderOutput = z.infer<typeof CoderOutputSchema>;
 export const PlannerOutputSchema = z.object({
   plan_markdown: z.string().min(1),
   estimated_files: z.array(z.string()),
+  /** The planner's guess of the changed lines, checked against max_lines_changed. */
+  estimated_lines: z.number().int().nonnegative().optional(),
   ux_relevant: z.boolean(),
   /** Sub-slices, each mergeable on its own in this order (doc 03 §3, PLANNING). */
   split_recommendations: z
@@ -20,6 +22,7 @@ export const PlannerOutputSchema = z.object({
         title: z.string().min(1),
         plan_markdown: z.string().min(1),
         estimated_files: z.array(z.string()),
+        estimated_lines: z.number().int().nonnegative().optional(),
         /** Index of an earlier slice this one builds on; without it the slice can run in parallel. */
         after: z.number().int().min(0).optional(),
       }),

@@ -37,6 +37,8 @@ export type PlannerInput = {
   workItems: { title: string; body: string }[];
   /** pr_size_guardrails.max_files: a bigger plan should name sub-slices. */
   maxFiles: number;
+  /** pr_size_guardrails.max_lines_changed: a plan with more estimated lines should name sub-slices. */
+  maxLines: number;
   /** A sub-slice sent back to PLANNING: the part of the PRD it covers. */
   brief?: string | undefined;
 };
