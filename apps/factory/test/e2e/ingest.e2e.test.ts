@@ -4,6 +4,7 @@ import { getPackage } from '../../src/db/packages.ts';
 import { findProject, projectStatus, updateProject } from '../../src/db/projects.ts';
 import { addSource, listSources, updateSource } from '../../src/db/sources.ts';
 import { acceptSuggestion, dismissSuggestion, listSuggestions } from '../../src/db/suggestions.ts';
+import { listIncoming } from '../../src/db/work-items.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { bundleOnce } from '../../src/ingest/bundle.ts';
 import { ingestOnce } from '../../src/ingest/poll.ts';
@@ -131,8 +132,13 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       'CANCELLED',
     ]);
 
+    // Seen but not packaged yet: the control room previews it under "Up next".
+    expect(
+      (await listIncoming(pool)).filter((w) => w.project_id === env.project.id).map((w) => w.title),
+    ).toEqual(['Issue 1']);
     expect(await bundleOnce(deps, new Date(Date.now() + 61_000))).toBe(1);
     const [pkg] = await packagesOf(env.project.id);
+    expect((await listIncoming(pool)).filter((w) => w.project_id === env.project.id)).toEqual([]);
     expect(pkg).toMatchObject({ loop_type: 'SMALL_TASK', title: 'Issue 1', roles: ['primary'] });
     expect((await items(env.project.id))[0]?.status).toBe('PACKAGED');
     expect(await bundleOnce(deps, new Date(Date.now() + 61_000))).toBe(0);

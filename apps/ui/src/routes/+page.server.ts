@@ -1,10 +1,12 @@
 import {
   FLOW,
+  listIncoming,
   listPackages,
   listProjects,
   liveActivity,
   type PackageRow,
   packageScope,
+  parsePolicy,
   scopesOverlap,
   stageOf,
 } from '@factory/app/api';
@@ -103,6 +105,20 @@ export const load: PageServerLoad = async ({ url }) => {
           ...card(p),
           waitsFor: deps.length ? deps.map((d) => d.title).join(', ') : null,
           sharesFilesWith: deps.length ? null : (blocker?.title ?? null),
+        };
+      }),
+    // Issues seen on GitHub but not packaged yet: the bundler waits until they were left alone for debounce_seconds.
+    incoming: (await listIncoming(db()))
+      .filter((w) => (project ? w.project_id === project.id : shownIds.has(w.project_id)))
+      .map((w) => {
+        const wait = parsePolicy(projects.find((p) => p.id === w.project_id)?.policy_json).bundling
+          .debounce_seconds;
+        const due = w.status === 'INGESTED' ? w.updated_at.getTime() + wait * 1000 : now;
+        return {
+          id: w.id,
+          title: w.title,
+          url: w.external_url,
+          inSeconds: Math.max(0, Math.round((due - now) / 1000)),
         };
       }),
     done: done.slice(0, 3).map(card),
