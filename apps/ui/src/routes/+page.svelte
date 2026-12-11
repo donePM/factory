@@ -194,9 +194,9 @@ const status = (p: { active: boolean; stage: string }) =>
       <h2>{t('active.title')}</h2>
       {#each data.busy as b (b.id)}
         <article class="card active">
-          <h3><span class="pulse" aria-hidden="true"></span> <a href="/packages/{b.id}">{b.title}</a></h3>
+          <h3><span class="pulse" class:still={!b.active} aria-hidden="true"></span> <a href="/packages/{b.id}">{b.title}</a></h3>
           <p class="meta">
-            {b.project} · {b.step > 0 ? t('active.step', { i: b.step, n: data.main.length, label: label(b.stage) }) : label(b.stage)} · {t('active.round', { n: b.round })}
+            {b.project} · {b.step > 0 ? t('active.step', { i: b.step, n: data.main.length, label: label(b.stage) }) : label(b.stage)} · {t('active.round', { n: b.round })}{#if !b.active} · {t('active.idle')}{/if}
           </p>
           {#if b.step > 0}
             <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={b.step}>
@@ -267,6 +267,7 @@ const status = (p: { active: boolean; stage: string }) =>
   .st small { grid-column: 1; color: var(--muted); font-size: 0.78rem; line-height: 1.3; }
   .st .count { grid-column: 2; grid-row: 1 / 3; align-self: center; min-width: 2rem; text-align: center; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-weight: 700; font-variant-numeric: tabular-nums; }
   .st .pulse { position: absolute; top: -0.3rem; right: -0.3rem; }
+  .pulse.still { animation: none; }
   .st.main:not(.end)::after { content: '↓'; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); height: 2.2rem; display: grid; place-items: center; color: var(--faint); font-size: 1.1rem; }
   .st.busy { border-color: var(--blue); background: var(--blue-tint); }
   .st.busy .count { border-color: var(--blue); color: var(--blue-text); }

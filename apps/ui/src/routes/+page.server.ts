@@ -37,7 +37,10 @@ export const load: PageServerLoad = async ({ url }) => {
 
   const dataDir = process.env.FACTORY_DATA_DIR;
   const human = all.filter((p) => stageFor(p).kind === 'human');
-  const busy = all.filter(active);
+  // In flight: a worker holds it now, or it waits between two checks (e.g. for the CI) and comes back by itself.
+  const busy = all.filter(
+    (p) => active(p) || (open(p) && stageFor(p).kind !== 'human' && p.state !== 'READY'),
+  );
   const done = all
     .filter((p) => p.state === 'COMPLETED')
     .sort((a, b) => (b.completed_at?.getTime() ?? 0) - (a.completed_at?.getTime() ?? 0));
@@ -85,7 +88,7 @@ export const load: PageServerLoad = async ({ url }) => {
     lanes: {
       // Packages that need a person stay visible on top, before the running ones.
       now: [...human.filter((p) => !active(p)), ...busy].map(card),
-      backlog: all.filter((p) => open(p) && !active(p) && stageFor(p).kind !== 'human').map(card),
+      backlog: all.filter((p) => open(p) && !busy.includes(p) && stageFor(p).kind !== 'human').map(card),
       ended: all
         .filter((p) => !open(p))
         .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime())
