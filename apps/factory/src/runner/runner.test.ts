@@ -152,6 +152,27 @@ esac
     }
   });
 
+  it('claude runner streams events into the live log and reads the result line', async () => {
+    const bin = join(dir, 'claude-stream');
+    const argsDump = join(dir, 'args.txt');
+    const liveLog = join(dir, 'live', 'agent-live.log');
+    const step = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }] } });
+    const result = JSON.stringify({ type: 'result', session_id: 's1', structured_output: good });
+    await writeFile(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsDump}\necho '${step}'\necho '${result}'\n`);
+    await chmod(bin, 0o755);
+    const res = await new ClaudeCodeRunner({ bin }).runCoder(input(), {
+      cwd: dir,
+      signal,
+      timeoutMs: 5000,
+      liveLog,
+    });
+    expect(res).toMatchObject({ ok: true, output: good });
+    expect(await readFile(liveLog, 'utf8')).toBe(`${step}\n${result}\n`);
+    const args = (await readFile(argsDump, 'utf8')).split('\n');
+    expect(args[args.indexOf('--output-format') + 1]).toBe('stream-json');
+    expect(args).toContain('--verbose');
+  });
+
   it('parses the security contract and rejects an unknown severity', () => {
     const verdict = {
       decision: 'FAIL',

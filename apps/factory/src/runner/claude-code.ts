@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import {
   CoderOutputSchema,
   PlannerOutputSchema,
@@ -95,11 +97,24 @@ function jsonFromText(text: string): unknown {
   }
 }
 
-/** Parses `claude -p --output-format json`: structured_output first, the final text as fallback. */
+/** The result event of `--output-format stream-json` (one event per line), or the single JSON object. */
+function cliResult(stdout: string): unknown {
+  for (const line of stdout.trim().split('\n').reverse()) {
+    try {
+      const ev = JSON.parse(line);
+      if (ev?.type === 'result') return ev;
+    } catch {
+      // not an event line
+    }
+  }
+  return JSON.parse(stdout);
+}
+
+/** Parses the CLI output: structured_output first, the final text as fallback. */
 export function parseCliOutput<T>(stdout: string, schema: z.ZodType<T>): ParsedCli<T> {
   let raw: unknown;
   try {
-    raw = JSON.parse(stdout);
+    raw = cliResult(stdout);
   } catch {
     return { error: 'claude did not print JSON' };
   }
@@ -162,6 +177,10 @@ export class ClaudeCodeRunner implements AgentRunner {
     opts: RunOptions,
   ): Promise<AgentResult<T>> {
     const deadline = Date.now() + opts.timeoutMs;
+    if (opts.liveLog) {
+      mkdirSync(dirname(opts.liveLog), { recursive: true });
+      writeFileSync(opts.liveLog, '');
+    }
     const extra = [
       '--json-schema',
       // The CLI validates against draft-07 and rejects the 2020-12 meta-schema.
@@ -194,8 +213,10 @@ export class ClaudeCodeRunner implements AgentRunner {
       [
         ...args,
         ...this.#settings,
+        // stream-json needs --verbose with -p; the last line is the result event.
         '--output-format',
-        'json',
+        'stream-json',
+        '--verbose',
         ...(this.#model ? ['--model', this.#model] : []),
       ],
       {
@@ -203,6 +224,7 @@ export class ClaudeCodeRunner implements AgentRunner {
         env: sandboxEnv({ agentAuth: true }),
         timeoutMs: Math.max(1, deadline - Date.now()),
         signal: opts.signal,
+        onStdout: opts.liveLog ? (chunk) => appendFileSync(opts.liveLog as string, chunk) : undefined,
       },
     );
     const { stdout } = res;

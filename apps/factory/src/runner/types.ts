@@ -41,7 +41,13 @@ export type PlannerInput = {
 
 export type PlannerRunResult = AgentResult<PlannerOutput>;
 
-export type RunOptions = { cwd: string; signal: AbortSignal; timeoutMs: number };
+export type RunOptions = {
+  cwd: string;
+  signal: AbortSignal;
+  timeoutMs: number;
+  /** File the agent's events are appended to while it runs, for the live view of the UI. */
+  liveLog?: string | undefined;
+};
 
 export type RunResult = AgentResult<CoderOutput>;
 

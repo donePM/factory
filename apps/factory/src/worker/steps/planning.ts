@@ -5,6 +5,7 @@ import { git } from '../../git/exec.ts';
 import { removeWorktree } from '../../git/worktree.ts';
 import { writeArtifact } from '../artifacts.ts';
 import { checkAborted, type Step } from '../context.ts';
+import { liveLog } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace, withWorktreeLock } from '../workspace.ts';
 import { startInScope } from './ready.ts';
@@ -28,7 +29,12 @@ export const planning: Step = async (ctx, pkg) => {
       })),
       maxFiles,
     },
-    { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
+    {
+      cwd: wt,
+      signal,
+      timeoutMs: cfg.agentTimeoutSeconds * 1000,
+      liveLog: liveLog(cfg.dataDir, pkg.id, 'plan'),
+    },
   );
   await recordUsage(pool, pkg.id, res.usage);
   checkAborted(signal);

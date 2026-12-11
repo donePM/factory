@@ -1,0 +1,144 @@
+import type { PackageState } from './states.ts';
+
+/** One station of the process view in the UI, in words a non-developer understands. */
+export type Stage = {
+  key: string;
+  label: string;
+  hint: string;
+  states: readonly PackageState[];
+  /** main: the normal path; human: waits for a person; end: finished or stopped. */
+  kind: 'main' | 'human' | 'end';
+};
+
+export const FLOW: readonly Stage[] = [
+  {
+    key: 'ready',
+    label: 'Bereit',
+    hint: 'Die Aufgabe ist angelegt und wartet, bis die KI frei ist.',
+    states: ['READY'],
+    kind: 'main',
+  },
+  {
+    key: 'plan',
+    label: 'Planen',
+    hint: 'Die KI liest das Projekt und plant, was zu tun ist.',
+    states: ['PLANNING'],
+    kind: 'main',
+  },
+  {
+    key: 'build',
+    label: 'Umsetzen',
+    hint: 'Die KI schreibt Code und Tests.',
+    states: ['IMPLEMENTING'],
+    kind: 'main',
+  },
+  {
+    key: 'check',
+    label: 'Testen',
+    hint: 'Build und automatische Tests laufen.',
+    states: ['VERIFYING_LOCAL'],
+    kind: 'main',
+  },
+  {
+    key: 'security',
+    label: 'Sicherheit',
+    hint: 'Eine zweite KI sucht nach Sicherheitslücken.',
+    states: ['SECURITY_REVIEW'],
+    kind: 'main',
+  },
+  {
+    key: 'review',
+    label: 'Begutachten',
+    hint: 'KI-Gutachter prüfen Qualität und Bedienbarkeit.',
+    states: ['REVIEWING'],
+    kind: 'main',
+  },
+  {
+    key: 'integrate',
+    label: 'Zusammenführen',
+    hint: 'Die Änderung wird als Pull Request in das Projekt übernommen.',
+    states: ['AWAITING_INTEGRATION', 'INTEGRATING'],
+    kind: 'main',
+  },
+  { key: 'done', label: 'Fertig', hint: 'Die Änderung ist im Projekt.', states: ['COMPLETED'], kind: 'end' },
+  {
+    key: 'approve',
+    label: 'Wartet auf Freigabe',
+    hint: 'Ein Mensch muss die Änderung freigeben.',
+    states: ['AWAITING_HUMAN_APPROVAL'],
+    kind: 'human',
+  },
+  {
+    key: 'escalated',
+    label: 'Braucht Hilfe',
+    hint: 'Die KI kommt nicht weiter; ein Mensch muss entscheiden.',
+    states: ['ESCALATED'],
+    kind: 'human',
+  },
+  {
+    key: 'stopped',
+    label: 'Abgebrochen',
+    hint: 'Gescheitert oder bewusst abgebrochen.',
+    states: ['FAILED', 'CANCELLED'],
+    kind: 'end',
+  },
+];
+
+export const stageOf = (state: PackageState): Stage =>
+  FLOW.find((s) => s.states.includes(state)) ?? (FLOW[0] as Stage);
+
+const short = (path: unknown) =>
+  String(path ?? '')
+    .split('/')
+    .filter(Boolean)
+    .slice(-2)
+    .join('/');
+const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
+
+function toolLine(name: string, input: Record<string, unknown>): string {
+  switch (name) {
+    case 'Read':
+      return `liest ${short(input.file_path)}`;
+    case 'Grep':
+    case 'Glob':
+      return `sucht nach „${clip(String(input.pattern ?? ''), 60)}“`;
+    case 'Edit':
+    case 'MultiEdit':
+      return `ändert ${short(input.file_path)}`;
+    case 'Write':
+      return `schreibt ${short(input.file_path)}`;
+    case 'Bash':
+      return `führt aus: ${clip(String(input.description || input.command || ''), 80)}`;
+    case 'TodoWrite':
+      return 'aktualisiert die Aufgabenliste';
+    default:
+      return `nutzt ${name}`;
+  }
+}
+
+/** Readable last n steps of a `claude -p --output-format stream-json` log; unknown lines are skipped. */
+export function agentActivity(streamJson: string, n = 30): string[] {
+  const out: string[] = [];
+  for (const raw of streamJson.split('\n')) {
+    let ev: { type?: string; is_error?: boolean; message?: { content?: unknown } };
+    try {
+      ev = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (ev.type === 'result') out.push(ev.is_error ? 'ist mit einem Fehler gestoppt' : 'ist fertig');
+    if (ev.type !== 'assistant' || !Array.isArray(ev.message?.content)) continue;
+    for (const c of ev.message.content as {
+      type?: string;
+      text?: string;
+      name?: string;
+      input?: unknown;
+    }[]) {
+      if (c.type === 'text' && c.text?.trim())
+        out.push(`notiert: ${clip(c.text.trim().split('\n')[0] ?? '')}`);
+      if (c.type === 'tool_use' && c.name)
+        out.push(toolLine(c.name, (c.input ?? {}) as Record<string, unknown>));
+    }
+  }
+  return out.slice(-n);
+}

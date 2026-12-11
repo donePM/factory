@@ -5,6 +5,7 @@ import { git } from '../../git/exec.ts';
 import { branchDiff, changedFiles } from '../../git/worktree.ts';
 import { writeArtifact } from '../artifacts.ts';
 import { checkAborted, type Step } from '../context.ts';
+import { liveLog } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
 import { openWorkspace } from '../workspace.ts';
 
@@ -32,7 +33,12 @@ export const security: Step = async (ctx, pkg) => {
         diff: await branchDiff(wt, pkg.target_branch),
         dependencyFiles: files.filter((f) => DEPENDENCY_FILE.test(f)),
       },
-      { cwd: wt, signal, timeoutMs: cfg.agentTimeoutSeconds * 1000 },
+      {
+        cwd: wt,
+        signal,
+        timeoutMs: cfg.agentTimeoutSeconds * 1000,
+        liveLog: liveLog(cfg.dataDir, pkg.id, 'security'),
+      },
     );
     await recordUsage(pool, pkg.id, res.usage);
     checkAborted(signal);
