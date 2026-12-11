@@ -3,10 +3,12 @@ export {
   type AgentStep,
   FLOW,
   IllegalTransitionError,
+  packageScope,
   parseCommands,
   parsePolicy,
   RESET_TARGETS,
   type Stage,
+  scopesOverlap,
   stageOf,
   TERMINAL_STATES,
 } from '@factory/core';

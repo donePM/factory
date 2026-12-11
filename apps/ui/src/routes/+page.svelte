@@ -220,7 +220,7 @@ const status = (p: { active: boolean; stage: string }) =>
       <h2>{t('next.title')}</h2>
       <ul class="mini">
         {#each data.next as q (q.id)}
-          <li><a href="/packages/{q.id}">{q.title}</a><small>{q.waitsFor ? t('next.waitsFor', { title: q.waitsFor }) : t('next.ready')}</small></li>
+          <li><a href="/packages/{q.id}">{q.title}</a><small>{q.waitsFor ? t('next.waitsFor', { title: q.waitsFor }) : q.sharesFilesWith ? t('next.sharesFiles', { title: q.sharesFilesWith }) : t('next.ready')}</small></li>
         {:else}
           <li class="quiet">{t('next.none')}</li>
         {/each}

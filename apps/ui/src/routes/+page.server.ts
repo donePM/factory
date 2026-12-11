@@ -1,4 +1,13 @@
-import { FLOW, listPackages, listProjects, liveActivity, type PackageRow, stageOf } from '@factory/app/api';
+import {
+  FLOW,
+  listPackages,
+  listProjects,
+  liveActivity,
+  type PackageRow,
+  packageScope,
+  scopesOverlap,
+  stageOf,
+} from '@factory/app/api';
 import { db } from '#lib/server/db.ts';
 import { rounds, why } from '#lib/server/why.ts';
 import type { PageServerLoad } from './$types';
@@ -38,9 +47,12 @@ export const load: PageServerLoad = async ({ url }) => {
   const dataDir = process.env.FACTORY_DATA_DIR;
   const human = all.filter((p) => stageFor(p).kind === 'human');
   // In flight: a worker holds it now, or it waits between two checks (e.g. for the CI) and comes back by itself.
+  // READY stays in the queue even while a worker briefly holds it to check whether it may start.
   const busy = all.filter(
-    (p) => active(p) || (open(p) && stageFor(p).kind !== 'human' && p.state !== 'READY'),
+    (p) => p.state !== 'READY' && (active(p) || (open(p) && stageFor(p).kind !== 'human')),
   );
+  // Same rule as the worker's scope check (activePackages + scopesOverlap): READY waits for these.
+  const started = everything.filter((p) => !['READY', 'PLANNING'].includes(p.state) && open(p));
   const done = all
     .filter((p) => p.state === 'COMPLETED')
     .sort((a, b) => (b.completed_at?.getTime() ?? 0) - (a.completed_at?.getTime() ?? 0));
@@ -74,14 +86,22 @@ export const load: PageServerLoad = async ({ url }) => {
       })),
     ),
     next: all
-      .filter((p) => p.state === 'READY' && !active(p))
+      .filter((p) => p.state === 'READY')
       .reverse()
       .slice(0, 5)
       .map((p) => {
-        const open = p.depends_on_package_ids
+        const deps = p.depends_on_package_ids
           .flatMap((id) => byId.get(id) ?? [])
           .filter((d) => d.state !== 'COMPLETED');
-        return { ...card(p), waitsFor: open.length ? open.map((d) => d.title).join(', ') : null };
+        const scope = packageScope(p);
+        const blocker = started.find(
+          (o) => o.project_id === p.project_id && o.id !== p.id && scopesOverlap(scope, packageScope(o)),
+        );
+        return {
+          ...card(p),
+          waitsFor: deps.length ? deps.map((d) => d.title).join(', ') : null,
+          sharesFilesWith: deps.length ? null : (blocker?.title ?? null),
+        };
       }),
     done: done.slice(0, 3).map(card),
     // Packages list: running and help-needed ones open, waiting ones (backlog) and finished ones folded away.
