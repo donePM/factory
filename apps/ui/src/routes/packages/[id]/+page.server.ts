@@ -25,6 +25,8 @@ import { actor, db } from '#lib/server/db.ts';
 import { findingsOf, rounds, why } from '#lib/server/why.ts';
 import type { Actions, PageServerLoad } from './$types';
 
+const pick = ({ key, kind }: { key: string; kind: string }) => ({ stage: key, kind });
+
 export const load: PageServerLoad = async ({ params }) => {
   const pkg = await findPackage(db(), params.id);
   if (!pkg) error(404, 'package not found');
@@ -49,7 +51,7 @@ export const load: PageServerLoad = async ({ params }) => {
     dependents: siblings
       .filter((d) => d.depends_on_package_id === pkg.id && open(d.state))
       .map((d) => d.title),
-    dependsOn: dep ? { id: dep.id, title: dep.title, stage: stageOf(dep.state).key } : null,
+    dependsOn: dep ? [{ id: dep.id, title: dep.title, ...pick(stageOf(dep.state)) }] : [],
     // Each entry is the step that just ended (from_state) and how it ended (reason_code).
     journey: transitions.map((t) => ({
       id: t.id,
@@ -61,9 +63,12 @@ export const load: PageServerLoad = async ({ params }) => {
       tokens: t.tokens_used,
     })),
     // Newest first, each with the stage it led to, for the history timeline.
-    history: transitions
-      .toReversed()
-      .map((t) => ({ ...t, stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key })),
+    history: transitions.toReversed().map((t) => ({
+      ...t,
+      stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key,
+      // A retry repeats the findings it answers; they show once, at the review that raised them.
+      findings: t.reason_code === 'HUMAN_RETRY' ? [] : findingsOf(t),
+    })),
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree
