@@ -69,19 +69,19 @@ struct ${n}App: App {
 `,
     'scripts/test.sh': `#!/usr/bin/env bash
 # Runs the tests. SwiftPM sometimes loses the swift-testing macro plugin;
-# then the build cache is cleared once and the tests run again.
+# then the build cache is cleared and the tests run again, up to three times.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export SDKROOT="\${SDKROOT:-${SDK}}"
 
 run() { swift test "$@" 2>&1 | tee .test.log | grep -E "^(✔|✘|Test run)|error: " ; }
 
-run "$@"
-if ! grep -q "Test run with" .test.log && grep -q "TestingMacros" .test.log; then
-    echo "→ macro plugin missing, rebuilding …"
-    rm -rf .build
+for attempt in 1 2 3; do
     run "$@"
-fi
+    if grep -q "Test run with" .test.log || ! grep -q "TestingMacros" .test.log; then break; fi
+    echo "→ macro plugin missing, rebuilding ($attempt/3) …"
+    rm -rf .build
+done
 grep -q "Test run with .* passed" .test.log
 status=$?
 rm -f .test.log
