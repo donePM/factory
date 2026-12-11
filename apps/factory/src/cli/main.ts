@@ -101,7 +101,11 @@ project
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       try {
         await initProject(pool, resolve(dir), {
-          ask: async (_id, q, def) => (await rl.question(`${q} [${def}] `)).trim() || def,
+          // gh asks the terminal for its background colour (OSC 11); the reply lands in stdin.
+          ask: async (_id, q, def) =>
+            (await rl.question(`${q} [${def}] `))
+              .replace(/\p{Cc}?\]?(\d+;)*rgb:[0-9a-f]{1,4}\/[0-9a-f]{1,4}\/[0-9a-f]{1,4}(\p{Cc}\\?)?/giu, '')
+              .trim() || def,
           log: (msg) => console.log(msg),
         });
       } finally {
