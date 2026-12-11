@@ -23,6 +23,7 @@ import { listReviews } from '../../src/db/reviews.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { git } from '../../src/git/exec.ts';
+import { mergedOutsideOnce } from '../../src/ingest/merged.ts';
 import { housekeepOnce } from '../../src/worker/housekeeping.ts';
 import { barePath, worktreePath } from '../../src/worker/paths.ts';
 import { backgroundTick, runOnce } from '../../src/worker/run.ts';
@@ -234,6 +235,30 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     await drain(deps);
     expect(await stateOf(pool, next.id)).toBe('COMPLETED');
     await expect(markMerged(pool, next.id, 'cli:test')).rejects.toThrow(/expected one of/);
+  });
+
+  it('4d: a PR merged on GitHub completes its package, an open one stays', async () => {
+    env = await setupProject(pool);
+    const stub: typeof fetch = async (url) =>
+      Response.json({
+        number: 1,
+        html_url: String(url),
+        state: String(url).endsWith('/3') ? 'closed' : 'open',
+        merged: String(url).endsWith('/3'),
+      });
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const merged = await addItem(pool, env.project, 'Merged', fileBlock('src/a.txt', 'a\n'));
+    const open = await addItem(pool, env.project, 'Open', fileBlock('src/b.txt', 'b\n'));
+    await pool.query('UPDATE execution_packages SET pr_number = 3 WHERE id = $1', [merged.id]);
+    await pool.query('UPDATE execution_packages SET pr_number = 4 WHERE id = $1', [open.id]);
+
+    expect(await mergedOutsideOnce(deps)).toEqual([merged.id]);
+    expect(await stateOf(pool, merged.id)).toBe('COMPLETED');
+    expect(await stateOf(pool, open.id)).toBe('READY');
+    expect(await reasons(pool, merged.id)).toContain('HUMAN_MERGED_OUTSIDE');
   });
 
   it('5: waits for approval on protected paths, then merges', async () => {

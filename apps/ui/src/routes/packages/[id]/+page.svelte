@@ -223,6 +223,18 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
             </form>
           </CollapsiblePanel>
         </Collapsible>
+        <Collapsible>
+          <CollapsibleTrigger>{t('pkg.abort')}</CollapsibleTrigger>
+          <CollapsiblePanel>
+            <p class="small">{t('pkg.abort.hint')}</p>
+            <form method="POST" action="?/abort" use:enhance={after('abort')} class="stack">
+              {#if data.dependents.length}
+                <p class="warn">{t('pkg.dependents', { n: data.dependents.length, titles: data.dependents.join(', ') })}</p>
+              {/if}
+              <Button type="submit">{t('pkg.confirm.abort')}</Button>
+            </form>
+          </CollapsiblePanel>
+        </Collapsible>
       </section>
     {/if}
 

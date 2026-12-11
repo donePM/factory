@@ -14,6 +14,7 @@ import {
 import { findProject, hydrateProject, type Project } from '../db/projects.ts';
 import { dispatchOnce } from '../egress/dispatch.ts';
 import { bundleOnce } from '../ingest/bundle.ts';
+import { mergedOutsideOnce } from '../ingest/merged.ts';
 import { ingestOnce } from '../ingest/poll.ts';
 import { checkAborted, type Step, type StepContext, type WorkerDeps } from './context.ts';
 import { housekeepOnce } from './housekeeping.ts';
@@ -189,6 +190,7 @@ export async function backgroundTick(deps: WorkerDeps, ingest = false): Promise<
   await tryAdvisoryLock(deps.pool, 'factory:ingest', async () => {
     await ingestOnce(deps);
     await bundleOnce(deps);
+    await mergedOutsideOnce(deps);
   }).catch((err: unknown) => deps.log.error({ err }, 'ingest error'));
   // Every worker, not one: worktrees live on each worker's own disk.
   await housekeepOnce(deps).catch((err: unknown) => deps.log.error({ err }, 'housekeeping error'));
