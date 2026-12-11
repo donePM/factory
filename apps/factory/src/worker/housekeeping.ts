@@ -21,7 +21,10 @@ export async function housekeepOnce(deps: WorkerDeps): Promise<HousekeepingResul
   const { rowCount } = await pool.query('DELETE FROM branch_locks WHERE expires_at < now()');
   const removedWorktrees: string[] = [];
   const root = join(cfg.dataDir, 'worktrees');
-  const slugs = existsSync(root) ? await readdir(root) : [];
+  // Only directories: Finder drops .DS_Store files into the data dir.
+  const slugs = existsSync(root)
+    ? (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name)
+    : [];
   for (const slug of slugs) {
     const dirs = (await readdir(join(root, slug))).filter((d) => /^pkg-[0-9a-f]{8}$/.test(d));
     const { rows: projects } = await pool.query<{ id: string }>('SELECT id FROM projects WHERE slug = $1', [

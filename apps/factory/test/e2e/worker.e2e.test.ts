@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { ReviewerOutput, SecurityOutput } from '@factory/core';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -18,6 +19,7 @@ import { listReviews } from '../../src/db/reviews.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
 import { dispatchOnce } from '../../src/egress/dispatch.ts';
 import { git } from '../../src/git/exec.ts';
+import { housekeepOnce } from '../../src/worker/housekeeping.ts';
 import { barePath, worktreePath } from '../../src/worker/paths.ts';
 import { backgroundTick, runOnce } from '../../src/worker/run.ts';
 import { createTestDb } from '../helpers/db.ts';
@@ -822,13 +824,15 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     await cancelPackage(pool, drop.id.slice(0, 8), 'cli:test');
     const stray = worktreePath(env.dataDir, slug, 'deadbeef');
     await mkdir(stray, { recursive: true });
+    await writeFile(join(env.dataDir, 'worktrees', '.DS_Store'), '');
     await pool.query(
       `INSERT INTO branch_locks (project_id, target_branch, owner_package_id, expires_at)
        VALUES ($1, 'stale', $2, now() - interval '1 second')`,
       [env.project.id, keep.id],
     );
 
-    await backgroundTick(deps, true);
+    // A file next to the project folders (Finder's .DS_Store) must not abort the sweep.
+    expect(await housekeepOnce(deps)).toMatchObject({ expiredLocks: 1 });
 
     expect(existsSync(worktreePath(env.dataDir, slug, keep.id))).toBe(true);
     expect(existsSync(worktreePath(env.dataDir, slug, drop.id))).toBe(false);
