@@ -6,6 +6,7 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
 import { Input } from '@ui-sdk/svelte/input';
 import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
 import { Textarea } from '@ui-sdk/svelte/textarea';
+import { tick } from 'svelte';
 import Crumbs from '#lib/Crumbs.svelte';
 import { ago, type Key, t } from '#lib/i18n.svelte.ts';
 import { saved } from '#lib/saved.ts';
@@ -13,6 +14,10 @@ import { enhance } from '$app/forms';
 
 let { data, form } = $props();
 const p = $derived(data.project);
+const submitToggle = async (id: string) => {
+  await tick();
+  (document.getElementById(`toggle-${id}`) as HTMLFormElement | null)?.requestSubmit();
+};
 const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
 const repo = $derived(p.repo_url.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''));
 
@@ -98,27 +103,31 @@ const summary = (r: Rules) =>
   <p class="muted">{t('proj.sourcesHint')}</p>
   {#each data.sources as s (s.id)}
     {@const r = s.ownership_rules_json as Rules}
-    <form method="POST" action="?/source" use:enhance={saved(() => t('toast.saved'), false)} class="source">
-      <input type="hidden" name="id" value={s.id} />
-      <div class="row">
+    <div class="source">
+      <form method="POST" action="?/toggleSource" use:enhance={saved(() => t('toast.saved'), false)} class="row" id="toggle-{s.id}">
+        <input type="hidden" name="id" value={s.id} />
         <div class="grow">
           <strong>{t(`src.${s.source_type}` as Key)}</strong>
           <small>
             {s.last_synced_at ? t('proj.synced', { ago: ago(s.last_synced_at) }) : t('proj.never')}{#if summary(r)} · {summary(r)}{/if}
           </small>
         </div>
-        <label class="check"><Checkbox name="enabled" defaultChecked={s.is_enabled}><CheckboxIndicator /></Checkbox> {t('proj.active')}</label>
-      </div>
-      <Collapsible>
-        <CollapsibleTrigger>{t('proj.edit')}</CollapsibleTrigger>
-        <CollapsiblePanel>
-          <div class="stack">
-            {@render fields(s.source_type, s.config_json as Config, r)}
-            <div><Button type="submit">{t('proj.save')}</Button></div>
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
-    </form>
+        <!-- saves on toggle; tick lets the checkbox update its hidden input first -->
+        <label class="check"><Checkbox name="enabled" defaultChecked={s.is_enabled} onCheckedChange={() => submitToggle(s.id)}><CheckboxIndicator /></Checkbox> {t('proj.active')}</label>
+      </form>
+      <form method="POST" action="?/source" use:enhance={saved(() => t('toast.saved'), false)}>
+        <input type="hidden" name="id" value={s.id} />
+        <Collapsible>
+          <CollapsibleTrigger>{t('proj.edit')}</CollapsibleTrigger>
+          <CollapsiblePanel>
+            <div class="stack">
+              {@render fields(s.source_type, s.config_json as Config, r)}
+              <div><Button type="submit">{t('proj.save')}</Button></div>
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      </form>
+    </div>
   {:else}
     <p class="empty">{t('proj.noSources')}</p>
   {/each}

@@ -44,7 +44,15 @@ export const actions: Actions = {
     const cur = (await listSources(db(), p.id)).find((s) => s.id === id);
     if (!cur) return fail(404, { error: 'source not found' });
     const fields = sourceFields(f, cur.source_type, { ownership: cur.ownership_rules_json });
-    return act(() => updateSource(db(), id, { ...fields, isEnabled: f.get('enabled') === 'on' }));
+    return act(() => updateSource(db(), id, { ...fields, isEnabled: cur.is_enabled }));
+  },
+  toggleSource: async ({ params, request }) => {
+    const p = await project(params.slug);
+    const f = await request.formData();
+    const cur = (await listSources(db(), p.id)).find((s) => s.id === f.get('id'));
+    if (!cur) return fail(404, { error: 'source not found' });
+    const { config_json: config, ownership_rules_json: ownership } = cur;
+    return act(() => updateSource(db(), cur.id, { config, ownership, isEnabled: f.get('enabled') === 'on' }));
   },
   addSource: async ({ params, request }) => {
     const p = await project(params.slug);
