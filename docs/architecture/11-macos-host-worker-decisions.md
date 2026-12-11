@@ -59,7 +59,13 @@ nur mit den Command Line Tools (CLT), ohne Xcode.
     `FACTORY_DATA_DIR` (`make logs S=host`).
 13. **`make setup-project`** richtet ein Projekt aus einem Ordner mit PRD und Mockups ein, mit
     Rückfragen und vorbelegter Empfehlung. Für Swift-Projekte prüft es die CLT und das 26.5-SDK,
-    nicht Xcode.
+    nicht Xcode. Die Schritte: PRD wählen (Markdown mit H2-Phasen `## Phase N…` oder `## vN…`),
+    git, Grundgerüst nach dem Fundus-Muster samt `CLAUDE.md` mit den Build-Regeln, Commit, Remote
+    per `gh repo create` oder Push, Projekt mit Commands und Policy, dann ein `prd`-Item je Phase.
+    Eine Phase mit H3-Abschnitten gibt ein Item je Abschnitt, mit dem Intro der Phase. Die Items
+    hängen nacheinander voneinander ab und verweisen auf das PRD und die Mockups im Repo. Schon
+    erledigte Schritte überspringt es; ein schon eingetragenes Projekt bricht ab, statt Items doppelt
+    anzulegen.
 
 ## 5. Shortcuts und offene Punkte
 
