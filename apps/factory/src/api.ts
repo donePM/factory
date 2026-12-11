@@ -3,6 +3,8 @@ export {
   type AgentStep,
   FLOW,
   IllegalTransitionError,
+  parseCommands,
+  parsePolicy,
   RESET_TARGETS,
   type Stage,
   stageOf,

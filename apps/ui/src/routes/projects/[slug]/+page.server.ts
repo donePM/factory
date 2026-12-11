@@ -2,7 +2,10 @@ import {
   addSource,
   deleteProject,
   findProject,
+  listPackages,
   listSources,
+  parseCommands,
+  parsePolicy,
   SOURCE_TYPES,
   setProjectActive,
   updateProject,
@@ -22,8 +25,16 @@ const project = async (slug: string) => {
 
 export const load: PageServerLoad = async ({ params }) => {
   const p = await project(params.slug);
+  const pkgs = await listPackages(db(), p.id);
   return {
     project: p,
+    // Every key with its default, so the developer JSON shows what can be set.
+    policy: parsePolicy(p.policy_json),
+    commands: parseCommands(p.commands_json),
+    usage: {
+      tokens: pkgs.reduce((n, x) => n + x.tokens_used, 0),
+      cost: pkgs.reduce((n, x) => n + x.cost_usd, 0),
+    },
     sources: (await listSources(db(), p.id)).filter((s) => s.source_type !== 'manual'),
     sourceTypes: [...SOURCE_TYPES],
   };
