@@ -9,7 +9,7 @@ import {
 } from '@factory/core';
 import { hydrateProject, listProjects, type Project } from '../db/projects.ts';
 import { listSources, type SourceRow } from '../db/sources.ts';
-import { parseGithubRepo } from '../egress/github.ts';
+import { HttpError, parseGithubRepo } from '../egress/github.ts';
 import type { WorkerDeps } from '../worker/context.ts';
 import { fetchGithubIssues, fetchGithubPrs } from './github.ts';
 import { fetchJiraIssues } from './jira.ts';
@@ -33,6 +33,14 @@ export async function ingestOnce(deps: WorkerDeps): Promise<void> {
         [source.id, res.cursor],
       );
     } catch (err) {
+      // GitHub answers 404 for a private repo the token cannot see; an empty repo gives 200 [].
+      if (err instanceof HttpError && err.status === 404) {
+        deps.log.error(
+          { source: source.id, type: source.source_type },
+          'ingest source failed: repo not found or the token/GitHub App has no access to it',
+        );
+        continue;
+      }
       deps.log.error({ err, source: source.id, type: source.source_type }, 'ingest source failed');
     }
   }
