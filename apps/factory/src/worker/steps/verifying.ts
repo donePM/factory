@@ -41,6 +41,7 @@ export const verifying: Step = async (ctx, pkg) => {
     dataDir: ctx.cfg.dataDir,
     packageId: pkg.id,
     label: 'verify',
+    sandbox: ctx.cfg.sandbox,
   });
   checkAborted(ctx.signal);
   if (!res.ok) {

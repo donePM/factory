@@ -54,6 +54,7 @@ export const integrating: Step = async (ctx, pkg) => {
       dataDir: cfg.dataDir,
       packageId: pkg.id,
       label: 'post-rebase',
+      sandbox: cfg.sandbox,
     });
     checkAborted(signal);
     if (!check.ok) {

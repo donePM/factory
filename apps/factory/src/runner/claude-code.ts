@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { runGroup } from '../proc.ts';
 import { sandboxEnv } from './env.ts';
 import { codeArchPrompt, coderPrompt, plannerPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
+import { claudeSandboxSettings, type Seatbelt } from './seatbelt.ts';
 import type {
   AgentResult,
   AgentRunner,
@@ -130,10 +131,13 @@ export class ClaudeCodeRunner implements AgentRunner {
   readonly name = 'claude-code';
   readonly #bin: string;
   readonly #model: string | undefined;
+  readonly #settings: string[];
 
-  constructor(opts: { bin?: string; model?: string } = {}) {
+  constructor(opts: { bin?: string; model?: string | undefined; sandbox?: Seatbelt | undefined } = {}) {
     this.#bin = opts.bin ?? 'claude';
     this.#model = opts.model;
+    // On the Mac host there is no container: Claude Code's own sandbox takes its place (doc 11 §2).
+    this.#settings = opts.sandbox ? ['--settings', claudeSandboxSettings(opts.sandbox)] : [];
   }
 
   runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
@@ -187,7 +191,13 @@ export class ClaudeCodeRunner implements AgentRunner {
   async #invoke(args: string[], opts: RunOptions, deadline: number) {
     const res = await runGroup(
       this.#bin,
-      [...args, '--output-format', 'json', ...(this.#model ? ['--model', this.#model] : [])],
+      [
+        ...args,
+        ...this.#settings,
+        '--output-format',
+        'json',
+        ...(this.#model ? ['--model', this.#model] : []),
+      ],
       {
         cwd: opts.cwd,
         env: sandboxEnv({ agentAuth: true }),

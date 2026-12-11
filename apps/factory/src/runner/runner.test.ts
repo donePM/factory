@@ -182,7 +182,8 @@ esac
       `#!/bin/sh\nprintf '%s\\n' "$@" > ${argsDump}\necho '${JSON.stringify({ structured_output: verdict })}'\n`,
     );
     await chmod(bin, 0o755);
-    const res = await new ClaudeCodeRunner({ bin }).runSecurity(
+    const sandbox = { home: '/Users/u', denyRead: ['/Users/u/.ssh'] };
+    const res = await new ClaudeCodeRunner({ bin, sandbox }).runSecurity(
       { packageId: 'p1', title: 't', diff: '+x', dependencyFiles: [] },
       { cwd: dir, signal, timeoutMs: 5000 },
     );
@@ -191,6 +192,7 @@ esac
     expect(args).toContain('Read,Grep,Glob');
     expect(args).toContain('dontAsk');
     expect(args).not.toContain('bypassPermissions');
+    expect(JSON.parse(args[args.indexOf('--settings') + 1] ?? '').sandbox.enabled).toBe(true);
   });
 
   it('puts the diff and the a11y runtime report into the reviewer prompts', () => {

@@ -24,10 +24,15 @@ nur mit den Command Line Tools (CLT), ohne Xcode.
    Netzwerk) und mit `permissions.deny` für Lese- und Schreibzugriffe außerhalb des Worktrees.
    Die Verify-Commands startet der Worker selbst; sie laufen unter `sandbox-exec` mit einem Profil
    aus der Factory, weil der Agent die Tests schreibt, die dort laufen.
-7. **Das Profil** erlaubt Schreiben nur im Worktree, im Temp-Verzeichnis und in den Caches der
-   Toolchain (`~/Library/Caches/org.swift.swiftpm`, `~/Library/org.swift.swiftpm`). Es verbietet
-   das Lesen von `~/.ssh`, `~/.aws` und `~/Library/Keychains` und ausgehendes Netz. Nur der Schritt
-   `setup` (Abhängigkeiten auflösen) darf ins Netz.
+7. **Das Profil** (`runner/seatbelt.ts`) erlaubt Schreiben nur im Worktree, im Temp-Verzeichnis
+   und in den Caches der Toolchain (`~/Library/Caches`, `~/Library/org.swift.swiftpm`,
+   `~/Library/Developer`, `~/.cache`, `~/.npm`). Lesen ist erlaubt außer für eine Sperrliste:
+   `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, `~/.netrc`, `~/.docker`, `~/Library/Keychains`, den
+   Checkout der Factory (`.env`) und den App-Key. Es sperrt `file-read-data`, nicht `file-read*`,
+   sonst scheitert `getcwd` an den Elternordnern. Ein Profil, das ganz `$HOME` sperrt und nur den
+   Worktree freigibt, bricht SwiftPM. Ausgehendes Netz ist gesperrt; nur der Schritt `setup`
+   (Abhängigkeiten auflösen) darf ins Netz. Der Coder bekommt dieselbe Sperrliste per `--settings`
+   (`sandbox.filesystem.denyRead` und `permissions.deny`, die auch in `bypassPermissions` gelten).
 8. **Keine Sandbox in der Sandbox.** macOS erlaubt keine zweite Seatbelt-Sandbox innerhalb einer
    ersten (`sandbox_apply: Operation not permitted`). SwiftPM wertet `Package.swift` sonst in einer
    eigenen Sandbox aus; Swift-Commands laufen deshalb mit `--disable-sandbox`. Die Sandbox der
@@ -49,6 +54,9 @@ nur mit den Command Line Tools (CLT), ohne Xcode.
 12. **`make up` startet den Host-Worker mit**, wenn es auf Darwin läuft und die DB ein aktives
     Projekt mit `execution_target = 'macos'` hat. `make down` stoppt ihn. Der Host-Worker teilt
     `FACTORY_DATA_DIR` und Postgres (`127.0.0.1:5432`) mit dem Container (Entscheidung 1).
+    `scripts/host-worker.sh` liest `.env` und setzt `WORKER_EXECUTION_TARGETS=macos` und
+    `WORKER_SANDBOX=seatbelt`. Die Config lehnt `macos` ohne Seatbelt ab. PID und Log liegen in
+    `FACTORY_DATA_DIR` (`make logs S=host`).
 13. **`make setup-project`** richtet ein Projekt aus einem Ordner mit PRD und Mockups ein, mit
     Rückfragen und vorbelegter Empfehlung. Für Swift-Projekte prüft es die CLT und das 26.5-SDK,
     nicht Xcode.
