@@ -67,6 +67,7 @@ const day = (d: Date | string) =>
     month: 'long',
   });
 const json = (v: unknown) => JSON.stringify(v, null, 2);
+const num = (n: number) => n.toLocaleString(i18n.lang === 'de' ? 'de-DE' : 'en-GB');
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
 const after =
   (c: typeof done) =>
@@ -306,7 +307,7 @@ const after =
         {#if j.roundStart}<li class="round">{t('pkg.round', { n: data.journey.slice(0, i + 1).filter((x) => x.roundStart).length })}</li>{/if}
         <li class:bad={bad(j.code)}>
           <strong>{t(`stage.${j.stage}` as Key)}</strong>
-          <small>{label(j.code, j.summary)}</small>
+          <small>{label(j.code, j.summary)}{#if j.tokens} · {t('pkg.tokens', { n: num(j.tokens) })}{/if}</small>
           <time datetime={new Date(j.at).toISOString()}>{ago(j.at)}</time>
         </li>
       {/each}
@@ -319,6 +320,10 @@ const after =
         {#each upcoming as u (u)}<li class="later">{t(`stage.${u}` as Key)}</li>{/each}
       {/if}
     </ol>
+    <p class="muted small">
+      {t('pkg.usage', { tokens: num(pkg.tokens_used), cost: pkg.cost_usd.toFixed(2) })}
+      {#if data.tokenBudget}{t('pkg.budget', { n: num(data.tokenBudget) })}{/if}
+    </p>
   </aside>
 </div>
 

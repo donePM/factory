@@ -5,10 +5,12 @@ import {
   diffStat,
   FLOW,
   findPackage,
+  findProject,
   listPackages,
   listReviews,
   listTransitions,
   liveActivity,
+  parsePolicy,
   RESET_TARGETS,
   rescopePackage,
   resetPackage,
@@ -31,8 +33,10 @@ export const load: PageServerLoad = async ({ params }) => {
   const dataDir = process.env.FACTORY_DATA_DIR;
   const transitions = await listTransitions(db(), pkg.id);
   const open = (s: typeof pkg.state) => stageOf(s).kind !== 'end';
+  const project = await findProject(db(), pkg.project_id);
   return {
     pkg,
+    tokenBudget: parsePolicy(project?.policy_json).budgets.max_tokens_per_package ?? null,
     stage: { key: stage.key, kind: stage.kind },
     main: FLOW.filter((f) => f.kind === 'main').map((f) => f.key),
     active: !!pkg.lease_expires_at && pkg.lease_expires_at.getTime() > Date.now(),
@@ -51,6 +55,7 @@ export const load: PageServerLoad = async ({ params }) => {
       summary: t.summary,
       at: t.created_at,
       roundStart: t.to_state === 'IMPLEMENTING',
+      tokens: t.tokens_used,
     })),
     // Newest first, each with the stage it led to, for the history timeline.
     history: transitions.toReversed().map((t) => ({ ...t, stage: stageOf(t.to_state).key })),

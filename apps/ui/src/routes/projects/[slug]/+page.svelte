@@ -8,7 +8,7 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
 import { Textarea } from '@ui-sdk/svelte/textarea';
 import { tick } from 'svelte';
 import Crumbs from '#lib/Crumbs.svelte';
-import { ago, type Key, t } from '#lib/i18n.svelte.ts';
+import { ago, i18n, type Key, t } from '#lib/i18n.svelte.ts';
 import { saved } from '#lib/saved.ts';
 import { enhance } from '$app/forms';
 
@@ -24,14 +24,9 @@ const repo = $derived(p.repo_url.replace(/^https:\/\/github\.com\//, '').replace
 type Rules = { required_labels?: string[]; excluded_labels?: string[]; allowed_assignees?: string[] };
 type Config = { repo?: string; project_key?: string; jql?: string };
 const DEFAULT_RULES: Rules = { excluded_labels: ['wontfix', 'human-only', 'blocked'] };
-const pr = $derived(
-  (
-    p.policy_json as {
-      pr_and_integration?: { max_open_factory_prs?: number; auto_merge?: { enabled?: boolean } };
-    }
-  )?.pr_and_integration,
-);
-const budgets = $derived((p.policy_json as { budgets?: { max_implement_attempts?: number } })?.budgets);
+const pr = $derived(data.policy.pr_and_integration);
+const budgets = $derived(data.policy.budgets);
+const num = (n: number) => n.toLocaleString(i18n.lang === 'de' ? 'de-DE' : 'en-GB');
 
 let type = $state('github_issues');
 const summary = (r: Rules) =>
@@ -155,19 +150,21 @@ const summary = (r: Rules) =>
 <section class="card">
   <h2>{t('proj.rules')}</h2>
   <p class="muted">{t('proj.rulesHint')}</p>
+  <p>{t('proj.usage', { tokens: num(data.usage.tokens), cost: data.usage.cost.toFixed(2) })}
+    {budgets.max_tokens_per_package ? t('proj.budget', { n: num(budgets.max_tokens_per_package) }) : t('proj.noBudget')}</p>
   <form method="POST" action="?/project" use:enhance={saved(() => t('toast.saved'), false)} class="stack">
     <div class="grid">
-      <Field><FieldLabel>{t('proj.maxPrs')}</FieldLabel><Input name="max_open_factory_prs" type="number" min="1" defaultValue={String(pr?.max_open_factory_prs ?? 4)} /></Field>
-      <Field><FieldLabel>{t('proj.attempts')}</FieldLabel><Input name="max_implement_attempts" type="number" min="1" defaultValue={String(budgets?.max_implement_attempts ?? 3)} /></Field>
+      <Field><FieldLabel>{t('proj.maxPrs')}</FieldLabel><Input name="max_open_factory_prs" type="number" min="1" defaultValue={String(pr.max_open_factory_prs)} /></Field>
+      <Field><FieldLabel>{t('proj.attempts')}</FieldLabel><Input name="max_implement_attempts" type="number" min="1" defaultValue={String(budgets.max_implement_attempts)} /></Field>
     </div>
-    <label class="check"><Checkbox name="auto_merge" defaultChecked={pr?.auto_merge?.enabled ?? true}><CheckboxIndicator /></Checkbox> {t('proj.autoMerge')}</label>
+    <label class="check"><Checkbox name="auto_merge" defaultChecked={pr.auto_merge.enabled}><CheckboxIndicator /></Checkbox> {t('proj.autoMerge')}</label>
     <Collapsible>
       <CollapsibleTrigger>{t('proj.dev')}</CollapsibleTrigger>
       <CollapsiblePanel>
         <p class="muted small">{t('proj.devHint')}</p>
         <div class="grid code">
-          <Field><FieldLabel>commands_json</FieldLabel><Textarea name="commands" rows={12} defaultValue={json(p.commands_json)} /></Field>
-          <Field><FieldLabel>policy_json</FieldLabel><Textarea name="policy" rows={12} defaultValue={json(p.policy_json)} /></Field>
+          <Field><FieldLabel>commands_json</FieldLabel><Textarea name="commands" rows={12} defaultValue={json(data.commands)} /></Field>
+          <Field><FieldLabel>policy_json</FieldLabel><Textarea name="policy" rows={12} defaultValue={json(data.policy)} /></Field>
         </div>
       </CollapsiblePanel>
     </Collapsible>
