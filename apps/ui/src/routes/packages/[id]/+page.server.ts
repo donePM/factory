@@ -44,7 +44,8 @@ export const load: PageServerLoad = async ({ params }) => {
     tokenBudget: parsePolicy(project?.policy_json).budgets.max_tokens_per_package ?? null,
     stage: { key: stage.key, kind: stage.kind },
     main: FLOW.filter((f) => f.kind === 'main').map((f) => f.key),
-    active: !!pkg.lease_expires_at && pkg.lease_expires_at.getTime() > Date.now(),
+    // READY is held only briefly to check whether it may start.
+    active: pkg.state !== 'READY' && !!pkg.lease_expires_at && pkg.lease_expires_at.getTime() > Date.now(),
     live: dataDir ? await liveActivity(dataDir, pkg.id) : null,
     why: await why(pkg, transitions),
     round: rounds(pkg),

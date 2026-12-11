@@ -200,7 +200,7 @@ const status = (p: { active: boolean; stage: string }) =>
           </p>
           {#if b.step > 0}
             <div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={b.step}>
-              <span style:width="{(b.step / data.main.length) * 100}%"></span>
+              {#each data.main as _, i (i)}<span class:done={i < b.step}></span>{/each}
             </div>
           {/if}
           {#if b.live?.lines.length}
@@ -326,8 +326,9 @@ const status = (p: { active: boolean; stage: string }) =>
   .card.active { border-color: var(--blue); }
   .card h3 { display: flex; gap: 0.5rem; align-items: center; }
   .card h3 a { color: var(--text); text-decoration: none; }
-  .bar-track { height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; margin-bottom: 0.8rem; }
-  .bar-track span { display: block; height: 100%; background: var(--blue); }
+  .bar-track { display: flex; gap: 4px; margin-bottom: 0.8rem; }
+  .bar-track span { flex: 1; height: 6px; border-radius: 3px; background: var(--line2); }
+  .bar-track span.done { background: var(--blue); }
   .doing { font-size: 0.8rem; color: var(--muted); margin: 0 0 0.3rem; text-transform: uppercase; letter-spacing: 0.04em; }
   .lines { list-style: none; padding: 0; margin: 0 0 0.8rem; font-size: 0.88rem; color: var(--muted); display: grid; gap: 0.2rem; }
   .lines li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
