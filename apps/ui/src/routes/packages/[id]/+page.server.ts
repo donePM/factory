@@ -29,11 +29,13 @@ export const load: PageServerLoad = async ({ params }) => {
   const pkg = await findPackage(db(), params.id);
   if (!pkg) error(404, 'package not found');
   const hasWorktree = pkg.worktree_path !== null && existsSync(pkg.worktree_path);
-  const stage = stageOf(pkg.state);
   const dataDir = process.env.FACTORY_DATA_DIR;
   const transitions = await listTransitions(db(), pkg.id);
+  const stage = stageOf(pkg.state, transitions.at(-1)?.reason_code === 'SPLIT');
   const open = (s: typeof pkg.state) => stageOf(s).kind !== 'end';
   const project = await findProject(db(), pkg.project_id);
+  const siblings = await listPackages(db(), pkg.project_id);
+  const dep = siblings.find((d) => d.id === pkg.depends_on_package_id);
   return {
     pkg,
     tokenBudget: parsePolicy(project?.policy_json).budgets.max_tokens_per_package ?? null,
@@ -44,9 +46,10 @@ export const load: PageServerLoad = async ({ params }) => {
     why: await why(pkg, transitions),
     round: rounds(pkg),
     findings: findingsOf(transitions.findLast((t) => findingsOf(t).length > 0)),
-    dependents: (await listPackages(db(), pkg.project_id))
+    dependents: siblings
       .filter((d) => d.depends_on_package_id === pkg.id && open(d.state))
       .map((d) => d.title),
+    dependsOn: dep ? { id: dep.id, title: dep.title, stage: stageOf(dep.state).key } : null,
     // Each entry is the step that just ended (from_state) and how it ended (reason_code).
     journey: transitions.map((t) => ({
       id: t.id,
@@ -58,7 +61,9 @@ export const load: PageServerLoad = async ({ params }) => {
       tokens: t.tokens_used,
     })),
     // Newest first, each with the stage it led to, for the history timeline.
-    history: transitions.toReversed().map((t) => ({ ...t, stage: stageOf(t.to_state).key })),
+    history: transitions
+      .toReversed()
+      .map((t) => ({ ...t, stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key })),
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree

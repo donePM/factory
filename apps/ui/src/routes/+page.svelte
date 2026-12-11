@@ -111,6 +111,9 @@ const status = (p: { active: boolean; stage: string }) =>
             </div>
             {@render station('stopped', '', 4, 'side end')}
 
+            <div class="edge" style:grid-row="2"><span>{t('flow.split')} →</span></div>
+            {@render station('split', '', 2, 'side end done')}
+
             <div class="edge" style:grid-row="6"><span>→</span></div>
             <div class="reviewers" style:grid-row="6">
               <div><b>{t('rev.code')}</b><small>{t('rev.codeHint')}</small></div>

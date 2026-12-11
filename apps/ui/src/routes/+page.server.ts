@@ -22,8 +22,11 @@ export const load: PageServerLoad = async ({ url }) => {
   const all = (project ? everything.filter((p) => p.project_id === project.id) : everything).reverse();
   const byId = new Map(everything.map((p) => [p.id, p]));
   const active = (p: PackageRow) => !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
-  const key = (p: PackageRow) => stageOf(p.state).key;
-  const open = (p: PackageRow) => stageOf(p.state).kind !== 'end';
+  // A package with slices ended in planning (CANCELLED, SPLIT): shown as split, not as stopped.
+  const parents = new Set(everything.map((p) => p.parent_package_id));
+  const stageFor = (p: PackageRow) => stageOf(p.state, parents.has(p.id));
+  const key = (p: PackageRow) => stageFor(p).key;
+  const open = (p: PackageRow) => stageFor(p).kind !== 'end';
   const counts = Object.fromEntries(FLOW.map((f) => [f.key, all.filter((p) => key(p) === f.key).length]));
   const running = Object.fromEntries(
     FLOW.map((f) => [f.key, all.some((p) => key(p) === f.key && active(p))]),
@@ -42,7 +45,7 @@ export const load: PageServerLoad = async ({ url }) => {
     ? all.filter((p) => key(p) === stage.key)
     : [...all.filter(open), ...all.filter((p) => !open(p)).slice(0, 5)];
   const dataDir = process.env.FACTORY_DATA_DIR;
-  const human = all.filter((p) => stageOf(p.state).kind === 'human');
+  const human = all.filter((p) => stageFor(p).kind === 'human');
   const busy = all.filter(active);
   const done = all
     .filter((p) => p.state === 'COMPLETED')
