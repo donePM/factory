@@ -132,7 +132,7 @@ export async function initProject(pool: pg.Pool, dir: string, { ask, log }: Init
   if (!repoUrl) {
     const repo = await ask(
       'remote',
-      'GitHub-Repo anlegen (privat, gh repo create); Name oder - für keins',
+      'GitHub-Repo anlegen (privat, gh repo create); Name, org/name oder - für keins',
       slug,
     );
     if (repo !== '-') {
