@@ -5,6 +5,10 @@ const en = {
   'nav.suggestions': 'Suggestions',
   'nav.logout': 'Sign out',
   'nav.live': 'Live · updated every 3 seconds',
+  'nav.paused': 'Paused · running steps finish, nothing new starts',
+  'nav.paused_by': 'paused by {who}',
+  'nav.pause': 'Pause the factory',
+  'nav.resume': 'Resume the factory',
   'nav.lang': 'Language',
 
   'home.needs.0': 'All good. Nothing needs you right now.',
@@ -278,6 +282,10 @@ const de: Record<Key, string> = {
   'nav.suggestions': 'Vorschläge',
   'nav.logout': 'Abmelden',
   'nav.live': 'Live · aktualisiert alle 3 Sekunden',
+  'nav.paused': 'Pausiert · laufende Schritte enden, nichts Neues startet',
+  'nav.paused_by': 'pausiert von {who}',
+  'nav.pause': 'Factory pausieren',
+  'nav.resume': 'Factory fortsetzen',
   'nav.lang': 'Sprache',
 
   'home.needs.0': 'Alles gut. Gerade braucht dich nichts.',

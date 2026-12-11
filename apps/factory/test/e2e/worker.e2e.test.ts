@@ -13,6 +13,7 @@ import {
   retryPackage,
   splitPackage,
 } from '../../src/cli/actions.ts';
+import { setPause } from '../../src/db/control.ts';
 import { listOutbox } from '../../src/db/outbox.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
 import { listReviews } from '../../src/db/reviews.ts';
@@ -75,6 +76,21 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await env.remote.show('main', 'src/new.txt')).toBe('hello');
     expect(await env.remote.head(done?.branch_name as string)).toBe(await env.remote.head('main'));
     expect(existsSync(done?.worktree_path as string)).toBe(false);
+  });
+
+  it('1b: a paused factory claims nothing until it is resumed', async () => {
+    env = await setupProject(pool, { commands: { test: 'test -f src/new.txt' } });
+    const pkg = await addItem(pool, env.project, 'Add file', fileBlock('src/new.txt', 'hello\n'));
+    const deps = workerDeps(pool, env.dataDir);
+    await setPause(pool, 'ui:tester');
+    try {
+      expect(await runOnce(deps, new AbortController().signal)).toBe(false);
+      expect(await stateOf(pool, pkg.id)).toBe('READY');
+    } finally {
+      await setPause(pool, null);
+    }
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
   });
 
   it('2: re-loops with the failing log after a verify failure', async () => {
