@@ -1,71 +1,202 @@
 <script lang="ts">
 import { Button } from '@ui-sdk/svelte/button';
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/svelte/checkbox';
-import { Select, SelectContent, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
+import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
+import { Input } from '@ui-sdk/svelte/input';
+import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
 import { Textarea } from '@ui-sdk/svelte/textarea';
+import Crumbs from '#lib/Crumbs.svelte';
+import { ago, type Key, t } from '#lib/i18n.svelte.ts';
 import { enhance } from '$app/forms';
 
 let { data, form } = $props();
 const p = $derived(data.project);
 const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
+const repo = $derived(p.repo_url.replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''));
+const keep =
+  () =>
+  async ({ update }: { update: (o: { reset: boolean }) => Promise<void> }) =>
+    update({ reset: false });
+
+type Rules = { required_labels?: string[]; excluded_labels?: string[]; allowed_assignees?: string[] };
+type Config = { repo?: string; project_key?: string; jql?: string };
+const DEFAULT_RULES: Rules = { excluded_labels: ['wontfix', 'human-only', 'blocked'] };
+const pr = $derived(
+  (
+    p.policy_json as {
+      pr_and_integration?: { max_open_factory_prs?: number; auto_merge?: { enabled?: boolean } };
+    }
+  )?.pr_and_integration,
+);
+const budgets = $derived((p.policy_json as { budgets?: { max_implement_attempts?: number } })?.budgets);
+
+let type = $state('github_issues');
+const summary = (r: Rules) =>
+  [
+    r.required_labels?.length ? t('proj.only', { labels: r.required_labels.join(', ') }) : '',
+    r.excluded_labels?.length ? t('proj.skips', { labels: r.excluded_labels.join(', ') }) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 </script>
 
-<h1>{p.name} <code>{p.slug}</code></h1>
-<p>
-  Repo <code>{p.repo_url}</code> → <code>{p.default_branch}</code> ·
-  <a href="/?project={p.slug}">Pakete</a>
-</p>
+{#snippet fields(kind: string, c: Config, r: Rules)}
+  {#if kind === 'jira'}
+    <Field class="narrow">
+      <FieldLabel>{t('proj.jiraKey')}</FieldLabel>
+      <Input name="project_key" required placeholder="FOLIO" defaultValue={c.project_key ?? ''} autocapitalize="characters" />
+      <FieldDescription>{t('proj.jiraKeyHint')}</FieldDescription>
+    </Field>
+  {:else}
+    <p class="done">
+      <span aria-hidden="true">✓</span>
+      <span><strong>{t('proj.nothing')}</strong><br />{t('proj.nothingHint', { repo: c.repo ?? repo })}</span>
+    </p>
+  {/if}
+  <Collapsible>
+    <CollapsibleTrigger>{t('proj.advanced')}</CollapsibleTrigger>
+    <CollapsiblePanel>
+      <div class="grid">
+        {#if kind === 'jira'}
+          <Field><FieldLabel>{t('proj.jql')}</FieldLabel><Input name="jql" placeholder={'status = "To Do"'} defaultValue={c.jql ?? ''} /></Field>
+        {:else}
+          <Field>
+            <FieldLabel>{t('proj.repoOther')}</FieldLabel>
+            <Input name="repo" placeholder={repo} defaultValue={c.repo ?? ''} />
+            <FieldDescription>{t('proj.repoOtherHint')}</FieldDescription>
+          </Field>
+        {/if}
+        <Field>
+          <FieldLabel>{t('proj.required')}</FieldLabel>
+          <Input name="required_labels" placeholder="factory" defaultValue={r.required_labels?.join(', ') ?? ''} />
+          <FieldDescription>{t('proj.requiredHint')}</FieldDescription>
+        </Field>
+        <Field><FieldLabel>{t('proj.excluded')}</FieldLabel><Input name="excluded_labels" defaultValue={r.excluded_labels?.join(', ') ?? ''} /></Field>
+        <Field>
+          <FieldLabel>{t('proj.assignees')}</FieldLabel>
+          <Input name="allowed_assignees" defaultValue={r.allowed_assignees?.join(', ') ?? ''} />
+          <FieldDescription>{t('proj.assigneesHint')}</FieldDescription>
+        </Field>
+      </div>
+    </CollapsiblePanel>
+  </Collapsible>
+{/snippet}
+
+<Crumbs trail={[{ label: p.name, href: `/?project=${p.slug}` }, { label: t('proj.settings') }]} />
+
+<div class="head">
+  <div>
+    <h1>{p.name}</h1>
+    <p class="muted">{t('proj.repo', { repo, branch: p.default_branch })}</p>
+  </div>
+  <a class="btn" href="/?project={p.slug}">{t('proj.tasks')}</a>
+</div>
 
 {#if form?.error}<p role="alert" class="error">{form.error}</p>{/if}
 
-<h2>Commands und Policy</h2>
-<p>Gilt ab dem nächsten Step eines Pakets. Ungültiges JSON oder ungültige Werte werden abgelehnt; unbekannte Policy-Felder werden ignoriert.</p>
-<form method="POST" action="?/project" use:enhance={() => async ({ update }) => update({ reset: false })} class="grid">
-  <label>commands_json<Textarea name="commands" rows={14} defaultValue={json(p.commands_json)} /></label>
-  <label>policy_json<Textarea name="policy" rows={14} defaultValue={json(p.policy_json)} /></label>
-  <div><Button type="submit">Speichern</Button></div>
-</form>
+<section class="card">
+  <h2>{t('proj.sources')}</h2>
+  <p class="muted">{t('proj.sourcesHint')}</p>
+  {#each data.sources as s (s.id)}
+    {@const r = s.ownership_rules_json as Rules}
+    <form method="POST" action="?/source" use:enhance={keep} class="source">
+      <input type="hidden" name="id" value={s.id} />
+      <div class="row">
+        <div class="grow">
+          <strong>{t(`src.${s.source_type}` as Key)}</strong>
+          <small>
+            {s.last_synced_at ? t('proj.synced', { ago: ago(s.last_synced_at) }) : t('proj.never')}{#if summary(r)} · {summary(r)}{/if}
+          </small>
+        </div>
+        <label class="check"><Checkbox name="enabled" defaultChecked={s.is_enabled}><CheckboxIndicator /></Checkbox> {t('proj.active')}</label>
+      </div>
+      <Collapsible>
+        <CollapsibleTrigger>{t('proj.edit')}</CollapsibleTrigger>
+        <CollapsiblePanel>
+          <div class="stack">
+            {@render fields(s.source_type, s.config_json as Config, r)}
+            <div><Button type="submit">{t('proj.save')}</Button></div>
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
+    </form>
+  {:else}
+    <p class="empty">{t('proj.noSources')}</p>
+  {/each}
+</section>
 
-<h2>Ingest-Sources</h2>
-<p>Zugangsdaten gehören in die Worker-ENV, nie in die Config einer Source.</p>
-{#each data.sources as s (s.id)}
-  <form method="POST" action="?/source" use:enhance={() => async ({ update }) => update({ reset: false })} class="source">
-    <input type="hidden" name="id" value={s.id} />
-    <h3>
-      {s.source_type}
-      <small>Cursor <code>{s.sync_cursor ?? '–'}</code>{#if s.last_synced_at}, zuletzt {new Date(s.last_synced_at).toLocaleString('de-DE')}{/if}</small>
-    </h3>
-    <div class="grid">
-      <label>config_json<Textarea name="config" rows={5} defaultValue={json(s.config_json)} /></label>
-      <label>ownership_rules_json<Textarea name="ownership" rows={5} defaultValue={json(s.ownership_rules_json)} /></label>
+<section class="card">
+  <h2>{t('proj.add')}</h2>
+  <p class="muted">{t('proj.addHint')}</p>
+  <form method="POST" action="?/addSource" use:enhance class="stack">
+    <RadioGroup name="type" class="types" aria-label={t('proj.add')} bind:value={type}>
+      {#each data.sourceTypes as k (k)}
+        <label class="type" class:on={type === k}>
+          <Radio value={k}><RadioIndicator /></Radio>
+          <span><strong>{t(`src.${k}` as Key)}</strong><small>{t(`src.${k}.hint` as Key)}</small></span>
+        </label>
+      {/each}
+    </RadioGroup>
+    <div class="panel stack">
+      {#key type}{@render fields(type, {}, DEFAULT_RULES)}{/key}
     </div>
-    <label class="inline"><Checkbox name="enabled" defaultChecked={s.is_enabled}><CheckboxIndicator /></Checkbox> aktiv</label>
-    <Button type="submit">Source speichern</Button>
+    <div><Button type="submit" data-variant="solid">{t('proj.addGo', { name: t(`src.${type}` as Key) })}</Button></div>
   </form>
-{:else}
-  <p>Keine Sources. Ohne Source entstehen Pakete nur per CLI.</p>
-{/each}
+</section>
 
-<h3>Source hinzufügen</h3>
-<form method="POST" action="?/addSource" use:enhance class="source">
-  <Select name="type" required items={data.sourceTypes.map((t) => ({ value: t, label: t }))}>
-    <SelectTrigger aria-label="Source-Typ"><SelectValue placeholder="Typ wählen" /></SelectTrigger>
-    <SelectContent />
-  </Select>
-  <div class="grid">
-    <label>config_json<Textarea name="config" rows={4} placeholder={'{"project_key": "ABC"} für jira, {} für GitHub'} /></label>
-    <label>ownership_rules_json<Textarea name="ownership" rows={4} placeholder={'{"required_labels": ["factory"]}'} /></label>
-  </div>
-  <Button type="submit">Hinzufügen</Button>
-</form>
+<section class="card">
+  <h2>{t('proj.rules')}</h2>
+  <p class="muted">{t('proj.rulesHint')}</p>
+  <form method="POST" action="?/project" use:enhance={keep} class="stack">
+    <div class="grid">
+      <Field><FieldLabel>{t('proj.maxPrs')}</FieldLabel><Input name="max_open_factory_prs" type="number" min="1" defaultValue={String(pr?.max_open_factory_prs ?? 4)} /></Field>
+      <Field><FieldLabel>{t('proj.attempts')}</FieldLabel><Input name="max_implement_attempts" type="number" min="1" defaultValue={String(budgets?.max_implement_attempts ?? 3)} /></Field>
+    </div>
+    <label class="check"><Checkbox name="auto_merge" defaultChecked={pr?.auto_merge?.enabled ?? true}><CheckboxIndicator /></Checkbox> {t('proj.autoMerge')}</label>
+    <Collapsible>
+      <CollapsibleTrigger>{t('proj.dev')}</CollapsibleTrigger>
+      <CollapsiblePanel>
+        <p class="muted small">{t('proj.devHint')}</p>
+        <div class="grid code">
+          <Field><FieldLabel>commands_json</FieldLabel><Textarea name="commands" rows={12} defaultValue={json(p.commands_json)} /></Field>
+          <Field><FieldLabel>policy_json</FieldLabel><Textarea name="policy" rows={12} defaultValue={json(p.policy_json)} /></Field>
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
+    <div><Button type="submit">{t('proj.save')}</Button></div>
+  </form>
+</section>
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
-  label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
-  label.inline { flex-direction: row; align-items: center; }
-  form :global(textarea) { font: 0.8rem ui-monospace, monospace; }
-  .source { border: 1px solid #8884; border-radius: 0.5rem; padding: 0.75rem 1rem; margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
-  .source h3 { margin: 0; font-size: 1rem; }
-  small { font-weight: 400; color: #888; }
-  .error { color: #a00; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
+  .head > div { flex: 1 1 18rem; }
+  h1 { margin: 0; }
+  .head p { margin: 0.1rem 0 0; }
+  .btn { display: inline-flex; align-items: center; height: 2.5rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); text-decoration: none; font-weight: 500; }
+  .btn:hover { border-color: var(--blue); color: var(--text); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 1.4rem 1.5rem; margin-bottom: 1.25rem; max-width: 60rem; }
+  .card h2 { margin: 0 0 0.2rem; font-size: 1.1rem; }
+  .card > .muted { margin: 0 0 1rem; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.85rem; }
+  .error { color: var(--red); }
+  .empty { color: var(--muted); padding: 1rem; border: 1px dashed var(--line); border-radius: 12px; margin: 0; }
+  .stack { display: flex; flex-direction: column; gap: 0.9rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.9rem; padding-top: 0.6rem; }
+  .code :global(textarea) { font: 0.8rem ui-monospace, monospace; }
+  .source { padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 0.6rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+  .grow { flex: 1 1 14rem; display: flex; flex-direction: column; }
+  .grow small, .type small { color: var(--muted); font-size: 0.85rem; }
+  .check { display: inline-flex; align-items: center; gap: 0.5rem; }
+  .card :global(.types) { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; }
+  .type { display: flex; gap: 0.6rem; align-items: flex-start; padding: 1rem; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); cursor: pointer; }
+  .type > span { display: flex; flex-direction: column; gap: 0.25rem; }
+  .type.on { border-color: var(--blue); background: var(--blue-tint); }
+  .panel { padding: 1.1rem; border: 1px solid var(--line2); border-radius: 12px; background: var(--panel); }
+  .panel :global(.narrow) { max-width: 22rem; }
+  .done { display: flex; gap: 0.75rem; margin: 0; color: var(--muted); }
+  .done > span:first-child { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; background: var(--green-bg); color: var(--green); font-weight: 700; }
+  .done strong { color: var(--text); }
 </style>

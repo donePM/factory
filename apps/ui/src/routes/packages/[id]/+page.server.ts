@@ -52,7 +52,8 @@ export const load: PageServerLoad = async ({ params }) => {
       at: t.created_at,
       roundStart: t.to_state === 'IMPLEMENTING',
     })),
-    transitions,
+    // Newest first, each with the stage it led to, for the history timeline.
+    history: transitions.toReversed().map((t) => ({ ...t, stage: stageOf(t.to_state).key })),
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree

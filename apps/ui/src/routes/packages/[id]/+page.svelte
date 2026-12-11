@@ -2,13 +2,20 @@
 import { Button } from '@ui-sdk/svelte/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
 import { Field, FieldLabel } from '@ui-sdk/svelte/field';
-import { Input } from '@ui-sdk/svelte/input';
 import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
-import { Select, SelectContent, SelectTrigger, SelectValue } from '@ui-sdk/svelte/select';
 import { Textarea } from '@ui-sdk/svelte/textarea';
+import {
+  Timeline,
+  TimelineConnector,
+  TimelineDescription,
+  TimelineItem,
+  TimelineMarker,
+  TimelineTime,
+  TimelineTitle,
+} from '@ui-sdk/svelte/timeline';
 import { onMount } from 'svelte';
-import { ago, clock, type Key, reason, reviewer, step, t, tk } from '#lib/i18n.svelte.ts';
-import { back } from '#lib/nav.svelte.ts';
+import Crumbs from '#lib/Crumbs.svelte';
+import { ago, clock, i18n, type Key, reason, reviewer, step, t, tk } from '#lib/i18n.svelte.ts';
 import { enhance } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
 
@@ -22,6 +29,8 @@ const escalation = $derived(
 
 type Choice = 'retry' | 'reset' | 'abort';
 let choice = $state<Choice>('retry');
+const REDO = ['READY', 'IMPLEMENTING'] as const;
+let redo = $state<(typeof REDO)[number]>('READY');
 let done = $state<Choice | 'approve' | null>(null);
 const OPTIONS: { key: Choice; tag?: Key }[] = [
   { key: 'retry', tag: 'pkg.recommended' },
@@ -42,6 +51,21 @@ const label = (code: string, summary: string | null) => {
   const r = tk(`reason.${code}`, 'reason.other', { n: data.round });
   return r === t('reason.other') ? (summary ?? code) : r;
 };
+// Milestones get a large marker; problems are amber, the rest are small steps.
+const kind = (to: string, code: string) =>
+  to === 'COMPLETED'
+    ? 'ok'
+    : bad(code) || to === 'ESCALATED' || to === 'FAILED' || to === 'AWAITING_HUMAN_APPROVAL'
+      ? 'warn'
+      : to === 'IMPLEMENTING'
+        ? 'round'
+        : 'step';
+const day = (d: Date | string) =>
+  new Date(d).toLocaleDateString(i18n.lang === 'de' ? 'de-DE' : 'en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
 const after =
@@ -53,7 +77,7 @@ const after =
   };
 </script>
 
-<p><a href={back.home} class="back">← {t('pkg.back')}</a></p>
+<Crumbs trail={[{ label: pkg.title }]} />
 <h1>
   {pkg.title}
   {#if data.stage.kind === 'human'}<span class="pill amber">{t('pkg.decide')}</span>
@@ -138,6 +162,57 @@ const after =
       </section>
     {/if}
 
+    {#if !ended && stage !== 'escalated'}
+      <section class="card">
+        <Collapsible>
+          <CollapsibleTrigger>{t('pkg.redo')}</CollapsibleTrigger>
+          <CollapsiblePanel>
+            <p class="small">{t('pkg.redoHint')}</p>
+            <form method="POST" action="?/reset" use:enhance class="stack">
+              <RadioGroup name="to" class="options" aria-label={t('pkg.redo')} bind:value={redo}>
+                {#each REDO as to (to)}
+                  {#if to === 'READY' || pkg.branch_name}
+                    <label class="option" class:on={redo === to}>
+                      <Radio value={to}><RadioIndicator /></Radio>
+                      <span>
+                        <strong>{t(`pkg.redo.${to}` as Key)}</strong>
+                        <small>{t(`pkg.redo.${to}.hint` as Key)}</small>
+                      </span>
+                    </label>
+                  {/if}
+                {/each}
+              </RadioGroup>
+              <Field>
+                <FieldLabel>{t('pkg.note')}</FieldLabel>
+                <Textarea name="note" rows={2} placeholder={t('pkg.notePlaceholder')} />
+              </Field>
+              <Button type="submit">{t('pkg.redoGo')}</Button>
+            </form>
+          </CollapsiblePanel>
+        </Collapsible>
+      </section>
+    {/if}
+
+    <section class="card">
+      <h2>{t('hist.title')} <small>{t('hist.count', { n: data.history.length })}</small></h2>
+      <Timeline class="history" aria-label={t('hist.title')}>
+        {#each data.history as h, i (h.id)}
+          {@const k = kind(h.to_state, h.reason_code)}
+          <TimelineItem value={h.id} status="complete" class={k}>
+            {#if i === 0 || day(h.created_at) !== day(data.history[i - 1].created_at)}<p class="day">{day(h.created_at)}</p>{/if}
+            <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>
+            {#if i < data.history.length - 1}<TimelineConnector class="line" />{/if}
+            <div class="body">
+              <TimelineTitle class="title">{t(`stage.${h.stage}` as Key)}</TimelineTitle>
+              <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{clock(h.created_at)} · {h.actor}</TimelineTime>
+              <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
+              <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
+            </div>
+          </TimelineItem>
+        {/each}
+      </Timeline>
+    </section>
+
     <Collapsible>
       <CollapsibleTrigger>{t('pkg.tech')}</CollapsibleTrigger>
       <CollapsiblePanel>
@@ -146,18 +221,6 @@ const after =
           {#if pkg.pr_url?.startsWith('https://')} · <a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
           {#if pkg.approved_by} · {t('pkg.approvedBy', { who: pkg.approved_by })}{/if}
         </p>
-
-        {#if !ended}
-          <h3>{t('pkg.advancedReset')}</h3>
-          <form method="POST" action="?/reset" use:enhance class="row">
-            <Select name="to" required defaultValue="IMPLEMENTING" items={[{ value: 'READY', label: 'READY' }, { value: 'IMPLEMENTING', label: 'IMPLEMENTING' }]}>
-              <SelectTrigger aria-label={t('pkg.advancedReset')}><SelectValue /></SelectTrigger>
-              <SelectContent />
-            </Select>
-            <Input name="note" aria-label={t('pkg.note')} placeholder={t('pkg.note')} />
-            <Button type="submit">Reset</Button>
-          </form>
-        {/if}
 
         {#if stage === 'escalated'}
           <h3>{t('pkg.workbench')}</h3>
@@ -232,20 +295,6 @@ const after =
           </table>
         {/if}
 
-        <h3>{t('pkg.transitions')}</h3>
-        <table>
-          <tbody>
-            {#each data.transitions.toReversed() as tr (tr.id)}
-              <tr>
-                <td>{new Date(tr.created_at).toLocaleString()}</td>
-                <td>{tr.from_state ?? '∅'} → <span class="state {tr.to_state}">{tr.to_state}</span></td>
-                <td><code>{tr.reason_code}</code></td>
-                <td>{tr.actor}</td>
-                <td>{tr.summary ?? ''}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
       </CollapsiblePanel>
     </Collapsible>
   </div>
@@ -274,7 +323,6 @@ const after =
 </div>
 
 <style>
-  .back { color: var(--muted); text-decoration: none; }
   h1 { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
   .pill { font-size: 0.8rem; font-weight: 600; padding: 0.2rem 0.6rem; border-radius: 99rem; border: 1px solid var(--line); color: var(--muted); }
   .pill.amber { color: var(--amber-text); border-color: var(--amber-line); background: var(--amber-bg); }
@@ -318,5 +366,21 @@ const after =
   .journey li.round::before { display: none; }
   .journey small { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .journey time { font-size: 0.75rem; color: var(--faint); }
+  .card :global(.history) { display: flex; flex-direction: column; }
+  .day { grid-column: 1 / -1; margin: 0.2rem 0 0.7rem 2.75rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+  .card :global(.history [data-slot='timeline-item']) { position: relative; display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: 0.75rem; padding-bottom: 1.1rem; border-radius: 8px; }
+  .card :global(.history [data-slot='timeline-item']:focus-visible) { outline: 2px solid var(--blue); outline-offset: 4px; }
+  .card :global(.marker) { justify-self: center; z-index: 1; width: 0.75rem; height: 0.75rem; margin-top: 0.4rem; border-radius: 50%; background: var(--faint); }
+  .card :global(.ok .marker), .card :global(.warn .marker), .card :global(.round .marker) { width: 2rem; height: 2rem; margin-top: 0; display: grid; place-items: center; font-weight: 700; font-size: 0.9rem; border: 2px solid; }
+  .card :global(.ok .marker) { background: var(--green-bg); border-color: var(--green); color: var(--green); }
+  .card :global(.warn .marker) { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
+  .card :global(.round .marker) { background: var(--blue-tint); border-color: var(--blue); }
+  .card :global(.line) { position: absolute; left: calc(1rem - 1px); top: 0.6rem; bottom: -0.6rem; width: 2px; background: var(--line); }
+  .body { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.6rem; padding-top: 0.2rem; }
+  .card :global(.title) { font-weight: 600; }
+  .card :global(.time) { color: var(--faint); font-size: 0.8rem; }
+  .card :global(.desc) { flex-basis: 100%; color: var(--muted); }
+  .card :global(.warn .desc) { margin-top: 0.35rem; padding: 0.55rem 0.75rem; border-radius: 10px; background: var(--amber-bg); border: 1px solid var(--amber-line); color: var(--amber-text); }
+  .tech { flex-basis: 100%; margin-top: 0.2rem; font-size: 0.72rem; color: var(--faint); }
   h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
 </style>

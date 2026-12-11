@@ -1,4 +1,5 @@
 <script lang="ts">
+import '../app.css';
 import '@ui-sdk/core/web.css';
 import { Button } from '@ui-sdk/svelte/button';
 import { OverlayHost } from '@ui-sdk/svelte/overlays';
