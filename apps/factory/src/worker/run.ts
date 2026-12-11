@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isTimedOut, isWorkerState, tokensExhausted, type WorkerState } from '@factory/core';
+import { pauseOf } from '../db/control.ts';
 import { tryAdvisoryLock } from '../db/locks.ts';
 import {
   claimNext,
@@ -44,10 +45,11 @@ const INFRA_BACKOFF_SECONDS = 30;
 
 /**
  * Claims one package and runs its steps while it stays in our hands. Returns false when there was
- * nothing to claim.
+ * nothing to claim or the factory is paused.
  */
 export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<boolean> {
   const { pool, cfg, log } = deps;
+  if (await pauseOf(pool)) return false;
   const claimed = await claimNext(pool, cfg.workerId, cfg.leaseSeconds, cfg.executionTargets);
   if (!claimed) return false;
   let pkg: PackageRow = claimed;
@@ -106,6 +108,12 @@ export async function runOnce(deps: WorkerDeps, stop: AbortSignal): Promise<bool
         });
         break;
       }
+      // A pause lets the running step finish, then gives the package back for after the resume.
+      if (await pauseOf(pool)) {
+        await releaseLease(pool, pkg.id, cfg.workerId);
+        log.info({ pkg: pkg.id, state: pkg.state }, 'paused');
+        break;
+      }
       log.info({ pkg: pkg.id, state: pkg.state }, 'step');
       const next: PackageRow | null = await STEPS[pkg.state](ctx, pkg);
       if (!next) break;
@@ -154,7 +162,7 @@ export async function runWorker(deps: WorkerDeps, stop: AbortSignal): Promise<vo
   while (!stop.aborted) {
     const ingest = Date.now() >= nextIngest;
     if (ingest) nextIngest = Date.now() + deps.cfg.ingestSeconds * 1000;
-    await backgroundTick(deps, ingest);
+    if (!(await pauseOf(deps.pool).catch(() => null))) await backgroundTick(deps, ingest);
     const worked = await runOnce(deps, stop).catch((err: unknown) => {
       deps.log.error({ err }, 'worker loop error');
       return false;

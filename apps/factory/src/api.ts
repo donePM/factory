@@ -35,6 +35,7 @@ export {
   splitPackage,
 } from './cli/actions.ts';
 export { databaseUrl } from './config.ts';
+export { type Pause, pauseOf, setPause } from './db/control.ts';
 export {
   findPackage,
   HumanActionError,

@@ -35,7 +35,18 @@ const langs: { key: Lang; label: string }[] = [
     <a href={back.home} aria-current={page.url.pathname === '/' ? 'page' : undefined}>{t('nav.home')}</a>
     <a href="/suggestions" aria-current={page.url.pathname.startsWith('/suggestions') ? 'page' : undefined}>{t('nav.suggestions')}</a>
   </nav>
-  <span class="live"><span class="pulse" aria-hidden="true"></span>{t('nav.live')}</span>
+  {#if data.pause}
+    <span class="live paused" title={t('nav.paused_by', { who: data.pause.paused_by })}>{t('nav.paused')}</span>
+  {:else}
+    <span class="live"><span class="pulse" aria-hidden="true"></span>{t('nav.live')}</span>
+  {/if}
+  <form method="POST" action="/pause">
+    <input type="hidden" name="pause" value={data.pause ? '0' : '1'} />
+    <input type="hidden" name="back" value={page.url.pathname + page.url.search} />
+    <Button type="submit" aria-label={t(data.pause ? 'nav.resume' : 'nav.pause')} title={t(data.pause ? 'nav.resume' : 'nav.pause')}>
+      <span aria-hidden="true">{data.pause ? '▶' : '❚❚'}</span>
+    </Button>
+  </form>
   <SegmentedControl aria-label={t('nav.lang')} value={i18n.lang} onValueChange={(v) => v && i18n.set(v as Lang)}>
     <SegmentedControlIndicator />
     {#each langs as l (l.key)}<SegmentedControlItem value={l.key}>{l.label}</SegmentedControlItem>{/each}
@@ -85,6 +96,7 @@ const langs: { key: Lang; label: string }[] = [
   nav a { color: var(--muted); text-decoration: none; padding: 0.35rem 0.8rem; border-radius: 8px; }
   nav a:hover { color: var(--text); }
   nav a[aria-current='page'] { color: var(--text); background: var(--surface); }
+  .live.paused { color: var(--amber); }
   .live { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.85rem; }
   header form { display: flex; gap: 0.6rem; align-items: center; color: var(--muted); font-size: 0.85rem; }
   main { padding: 2rem; max-width: 84rem; margin: 0 auto; }
