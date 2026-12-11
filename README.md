@@ -91,18 +91,19 @@ merged die Factory `SMALL_TASK`-Pakete automatisch, außer sie ändern `database
 
 Kurzformen für den Alltag; `make` ohne Ziel listet alle Ziele.
 
-| Ziel                           | Was es tut                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------ |
-| `make up`                      | Postgres und Worker starten, auf dem Mac auch den Host-Worker (macos-Projekte) |
-| `make ui`                      | Web-UI bauen und starten                                                       |
-| `make fake`                    | Worker mit Fake-Runner (10 s Ingest) starten                                   |
-| `make down`                    | Alles stoppen, auch die UI; die Daten bleiben                                  |
-| `make ps` / `make logs`        | Container zeigen / Worker-Logs folgen (`S=postgres` für einen anderen Dienst)  |
-| `make restart` / `make build`  | Worker neu starten / Images neu bauen                                          |
-| `make migrate`                 | Migrationen ausführen                                                          |
-| `make cli ARGS="package list"` | Beliebigen CLI-Befehl im Container ausführen                                   |
-| `make psql` / `make db-backup` | psql öffnen / `pg_dump` nach `backup-<zeit>.sql`                               |
-| `make check`                   | Lint, Typecheck und Tests auf dem Host                                         |
+| Ziel                              | Was es tut                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `make up`                         | Postgres und Worker starten, auf dem Mac auch den Host-Worker (macos-Projekte) |
+| `make ui`                         | Web-UI bauen und starten                                                       |
+| `make fake`                       | Worker mit Fake-Runner (10 s Ingest) starten                                   |
+| `make down`                       | Alles stoppen, auch die UI; die Daten bleiben                                  |
+| `make ps` / `make logs`           | Container zeigen / Worker-Logs folgen (`S=postgres` für einen anderen Dienst)  |
+| `make restart` / `make build`     | Worker neu starten / Images neu bauen                                          |
+| `make migrate`                    | Migrationen ausführen                                                          |
+| `make cli ARGS="package list"`    | Beliebigen CLI-Befehl im Container ausführen                                   |
+| `make psql` / `make db-backup`    | psql öffnen / `pg_dump` nach `backup-<zeit>.sql`                               |
+| `make check`                      | Lint, Typecheck und Tests auf dem Host                                         |
+| `make setup-project DIR=<ordner>` | Ordner mit PRD und Mockups geführt als Projekt einrichten (siehe unten)        |
 
 Ein schlichtes `docker compose down` übergeht die UI (Profil `ui`); `make down` nimmt sie mit.
 `docker compose down -v` löscht zusätzlich das Volume mit der Datenbank, das Makefile bietet das
@@ -135,19 +136,20 @@ Claude: der Fake-Runner schreibt Dateien aus Blöcken der Form ` ```file:pfad ` 
 
 ## Bedienung
 
-| Befehl                               | Zweck                                                                                                     |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `factory migrate`                    | Migrationen anwenden (idempotent)                                                                         |
-| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy --target]`)                          |
-| `factory item add`                   | Ticket und Paket anlegen (`--project --title --body/--body-file [--scope --depends-on --kind task\|prd]`) |
-| `factory package list` / `show <id>` | Pakete und ihren Verlauf ansehen (ID-Präfix genügt)                                                       |
-| `factory approve <id>`               | Freigabe aus `AWAITING_HUMAN_APPROVAL`                                                                    |
-| `factory retry <id> [--note]`        | eskaliertes Paket neu anstoßen, optional mit Hinweis an den Coder                                         |
-| `factory reset <id> --to <state>`    | `ready` (frischer Branch) oder `implementing` (Branch behalten), optional `--note`                        |
-| `factory cancel <id>`                | Paket abbrechen                                                                                           |
-| `factory source add` / `list`        | Ingest-Source anlegen (`--project --type [--config --ownership]`) und ansehen                             |
-| `factory outbox list [--status]`     | Egress-Events (`OPEN_PR`, `MERGE_PR`, `CLOSE_PR`, `UPDATE_PR`) und ihren Zustand ansehen                  |
-| `factory worker`                     | Worker-Loop (SIGTERM gibt die Lease sauber zurück)                                                        |
+| Befehl                               | Zweck                                                                                                      |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `factory migrate`                    | Migrationen anwenden (idempotent)                                                                          |
+| `factory project add`                | Projekt anlegen (`--slug --name --repo [--branch --commands --policy --target]`)                           |
+| `factory project init <dir>`         | Geführtes Setup: PRD wählen, git, Swift-Grundgerüst, Remote (`gh repo create`), Projekt, ein Item je Phase |
+| `factory item add`                   | Ticket und Paket anlegen (`--project --title --body/--body-file [--scope --depends-on --kind task\|prd]`)  |
+| `factory package list` / `show <id>` | Pakete und ihren Verlauf ansehen (ID-Präfix genügt)                                                        |
+| `factory approve <id>`               | Freigabe aus `AWAITING_HUMAN_APPROVAL`                                                                     |
+| `factory retry <id> [--note]`        | eskaliertes Paket neu anstoßen, optional mit Hinweis an den Coder                                          |
+| `factory reset <id> --to <state>`    | `ready` (frischer Branch) oder `implementing` (Branch behalten), optional `--note`                         |
+| `factory cancel <id>`                | Paket abbrechen                                                                                            |
+| `factory source add` / `list`        | Ingest-Source anlegen (`--project --type [--config --ownership]`) und ansehen                              |
+| `factory outbox list [--status]`     | Egress-Events (`OPEN_PR`, `MERGE_PR`, `CLOSE_PR`, `UPDATE_PR`) und ihren Zustand ansehen                   |
+| `factory worker`                     | Worker-Loop (SIGTERM gibt die Lease sauber zurück)                                                         |
 
 ### Tickets aus GitHub und Jira
 

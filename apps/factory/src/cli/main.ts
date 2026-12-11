@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { Command, Option } from 'commander';
 import pino from 'pino';
 import { ZodError } from 'zod';
@@ -20,6 +22,7 @@ import { addSource, listSources, SOURCE_TYPES, type SourceType } from '../db/sou
 import { createManualItem } from '../db/work-items.ts';
 import { installationTokens } from '../egress/github-app.ts';
 import { createRunner } from '../runner/index.ts';
+import { initProject } from '../setup/init.ts';
 import { runWorker } from '../worker/run.ts';
 import { approvePackage, cancelPackage, resetPackage, retryPackage } from './actions.ts';
 
@@ -88,6 +91,23 @@ project
         });
         console.log(`project ${row.slug} ${row.id} (${row.execution_target})`);
       }),
+  );
+
+project
+  .command('init <dir>')
+  .description('guided setup of a folder with PRD and mockups: git, skeleton, remote, project, PRD items')
+  .action((dir: string) =>
+    withPool(async (pool) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        await initProject(pool, resolve(dir), {
+          ask: async (_id, q, def) => (await rl.question(`${q} [${def}] `)).trim() || def,
+          log: (msg) => console.log(msg),
+        });
+      } finally {
+        rl.close();
+      }
+    }),
   );
 
 const item = program.command('item').description('manage work items');

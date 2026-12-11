@@ -6,7 +6,7 @@ CLI := docker compose run --rm factory-worker factory
 BACKUP ?= backup-$(shell date +%Y%m%d-%H%M%S).sql
 
 .DEFAULT_GOAL := help
-.PHONY: help up ui fake down restart ps logs build migrate cli psql db-backup check
+.PHONY: help up ui fake down restart ps logs build migrate cli psql db-backup check setup-project
 
 help: ## Zeigt diese Hilfe
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -53,6 +53,11 @@ psql: ## Öffnet psql auf der lokalen DB
 db-backup: ## Schreibt einen pg_dump nach backup-<zeit>.sql (BACKUP=<datei>)
 	docker exec factory-postgres pg_dump -U factory software_factory > $(BACKUP)
 	@echo "Backup: $(BACKUP)"
+
+setup-project: ## Richtet einen Ordner mit PRD und Mockups als Factory-Projekt ein (DIR=<ordner>)
+	@test -n "$(DIR)" || { echo "DIR=<ordner> fehlt, z. B. make setup-project DIR=../folio" >&2; exit 1; }
+	docker compose up -d --wait postgres
+	@set -a; . ./.env; set +a; node apps/factory/src/cli/main.ts project init "$(DIR)"
 
 check: ## Lint, Typecheck und Tests auf dem Host (Postgres muss laufen)
 	pnpm lint && pnpm typecheck && pnpm test
