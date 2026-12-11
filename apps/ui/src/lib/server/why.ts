@@ -7,6 +7,8 @@ export type Finding = {
   reviewer?: string;
   description?: string;
   severity?: string;
+  category?: string;
+  line?: number;
 };
 export const findingsOf = (t: TransitionRow | undefined): Finding[] =>
   (t?.context_payload_json as { findings?: Finding[] } | null)?.findings ?? [];

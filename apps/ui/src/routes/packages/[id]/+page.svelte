@@ -76,7 +76,31 @@ const after =
     if (result.type === 'success') done = c;
     await update();
   };
+// GitHub-like status pills for the packages this one waits for.
+const DEP_ICON = { done: '✓', run: '●', human: '!', stop: '✕', wait: '○' } as const;
+const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
+  d.stage === 'done' || d.stage === 'split'
+    ? 'done'
+    : d.kind === 'human'
+      ? 'human'
+      : d.kind === 'end'
+        ? 'stop'
+        : d.stage === 'ready'
+          ? 'wait'
+          : 'run';
 </script>
+
+{#snippet findingList(list: typeof data.findings)}
+  <ol class="findings">
+    {#each list as f, i (i)}
+      <li>
+        <strong>{f.description ?? f.category ?? f.fix_hint ?? '–'}</strong>{#if f.severity} <small>{f.severity}</small>{/if}
+        {#if f.fix_hint && (f.description || f.category)}<p>{f.fix_hint}</p>{/if}
+        <small>{[f.reviewer && reviewer(f.reviewer), f.file && (f.line ? `${f.file}:${f.line}` : f.file)].filter(Boolean).join(' · ')}</small>
+      </li>
+    {/each}
+  </ol>
+{/snippet}
 
 <Crumbs trail={[{ label: pkg.title }]} />
 <h1>
@@ -151,15 +175,7 @@ const after =
     {#if data.findings.length && !ended}
       <section class="card">
         <h2>{t('pkg.findings', { n: data.findings.length })}</h2>
-        <ol class="findings">
-          {#each data.findings as f, i (i)}
-            <li>
-              <strong>{f.description ?? f.fix_hint ?? '–'}</strong>
-              {#if f.fix_hint && f.description}<p>{f.fix_hint}</p>{/if}
-              <small>{f.reviewer ? reviewer(f.reviewer) : ''}{f.file ? ` · ${f.file}` : ''}</small>
-            </li>
-          {/each}
-        </ol>
+        {@render findingList(data.findings)}
       </section>
     {/if}
 
@@ -207,6 +223,7 @@ const after =
               <TimelineTitle class="title">{t(`stage.${h.stage}` as Key)}</TimelineTitle>
               <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{clock(h.created_at)} · {h.actor}</TimelineTime>
               <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
+              {#if h.findings.length}{@render findingList(h.findings)}{/if}
               <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
             </div>
           </TimelineItem>
@@ -300,36 +317,46 @@ const after =
     </Collapsible>
   </div>
 
-  <aside class="card">
-    {#if data.dependsOn}
-      <p class="small">
-        {t('pkg.dependsOn')} <a href="/packages/{data.dependsOn.id}">{data.dependsOn.title}</a>
-        · {t(`stage.${data.dependsOn.stage}` as Key)}
-      </p>
+  <aside>
+    {#if data.dependsOn.length}
+      <section class="card">
+        <h2>{t('pkg.dependsOn')}</h2>
+        <ul class="deps">
+          {#each data.dependsOn as d (d.id)}
+            {@const s = depState(d)}
+            <li>
+              <a href="/packages/{d.id}">{d.title}</a>
+              <span class="pill {s}"><span aria-hidden="true">{DEP_ICON[s]}</span> {t(`stage.${d.stage}` as Key)}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
-    <h2>{t('pkg.journey')}</h2>
-    <ol class="journey">
-      {#each data.journey as j, i (j.id)}
-        {#if j.roundStart}<li class="round">{t('pkg.round', { n: data.journey.slice(0, i + 1).filter((x) => x.roundStart).length })}</li>{/if}
-        <li class:bad={bad(j.code)}>
-          <strong>{t(`stage.${j.stage}` as Key)}</strong>
-          <small>{label(j.code, j.summary)}{#if j.tokens} · {t('pkg.tokens', { n: num(j.tokens) })}{/if}</small>
-          <time datetime={new Date(j.at).toISOString()}>{ago(j.at)}</time>
-        </li>
-      {/each}
-      {#if data.stage.kind === 'human'}
-        <li class="now amber"><strong>{t('pkg.waitsForYou')}</strong></li>
-      {:else if !ended}
-        <li class="now"><strong>{t('pkg.now')}: {t(`stage.${stage}` as Key)}</strong></li>
-      {/if}
-      {#if !ended}
-        {#each upcoming as u (u)}<li class="later">{t(`stage.${u}` as Key)}</li>{/each}
-      {/if}
-    </ol>
-    <p class="muted small">
-      {t('pkg.usage', { tokens: num(pkg.tokens_used), cost: pkg.cost_usd.toFixed(2) })}
-      {#if data.tokenBudget}{t('pkg.budget', { n: num(data.tokenBudget) })}{/if}
-    </p>
+    <section class="card">
+      <h2>{t('pkg.journey')}</h2>
+      <ol class="journey">
+        {#each data.journey as j, i (j.id)}
+          {#if j.roundStart}<li class="round">{t('pkg.round', { n: data.journey.slice(0, i + 1).filter((x) => x.roundStart).length })}</li>{/if}
+          <li class:bad={bad(j.code)}>
+            <strong>{t(`stage.${j.stage}` as Key)}</strong>
+            <small>{label(j.code, j.summary)}{#if j.tokens} · {t('pkg.tokens', { n: num(j.tokens) })}{/if}</small>
+            <time datetime={new Date(j.at).toISOString()}>{ago(j.at)}</time>
+          </li>
+        {/each}
+        {#if data.stage.kind === 'human'}
+          <li class="now amber"><strong>{t('pkg.waitsForYou')}</strong></li>
+        {:else if !ended}
+          <li class="now"><strong>{t('pkg.now')}: {t(`stage.${stage}` as Key)}</strong></li>
+        {/if}
+        {#if !ended}
+          {#each upcoming as u (u)}<li class="later">{t(`stage.${u}` as Key)}</li>{/each}
+        {/if}
+      </ol>
+      <p class="muted small">
+        {t('pkg.usage', { tokens: num(pkg.tokens_used), cost: pkg.cost_usd.toFixed(2) })}
+        {#if data.tokenBudget}{t('pkg.budget', { n: num(data.tokenBudget) })}{/if}
+      </p>
+    </section>
   </aside>
 </div>
 
@@ -346,6 +373,13 @@ const after =
   .card h2 small { font-weight: 400; color: var(--muted); font-size: 0.85rem; }
   .muted { color: var(--muted); }
   .small { font-size: 0.85rem; }
+  .deps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+  .deps li { display: grid; gap: 0.3rem; justify-items: start; }
+  .pill { display: inline-flex; gap: 0.35rem; align-items: center; padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
+  .pill.done { color: var(--green-text); border-color: var(--green-line); background: var(--green-bg); }
+  .pill.run { color: var(--blue-text); border-color: var(--blue); background: var(--blue-tint); }
+  .pill.human { color: var(--amber); border-color: var(--amber-line); background: var(--amber-bg); }
+  .pill.stop { color: var(--red, #f87171); border-color: currentColor; }
   .error { color: var(--red); }
   .ok { color: var(--green); }
   .warn { color: var(--amber); }
