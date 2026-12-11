@@ -12,12 +12,13 @@ describe('PRD planning', () => {
       split_recommendations: Array.from({ length: splits }, (_, i) => slice(i + 1)),
     });
 
-  it('defaults split_recommendations to none and caps them at six', () => {
+  it('defaults split_recommendations to none and caps them at 1000', () => {
     expect(
       PlannerOutputSchema.parse({ plan_markdown: 'p', estimated_files: [], ux_relevant: true })
         .split_recommendations,
     ).toEqual([]);
-    expect(() => plan(20, 7)).toThrow();
+    expect(plan(20, 7).split_recommendations).toHaveLength(7);
+    expect(() => plan(20, 1001)).toThrow();
   });
 
   it('splits only when the plan exceeds max_files and names at least two slices', () => {

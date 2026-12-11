@@ -37,6 +37,8 @@ export type PlannerInput = {
   workItems: { title: string; body: string }[];
   /** pr_size_guardrails.max_files: a bigger plan should name sub-slices. */
   maxFiles: number;
+  /** A sub-slice sent back to PLANNING: the part of the PRD it covers. */
+  brief?: string | undefined;
 };
 
 export type PlannerRunResult = AgentResult<PlannerOutput>;

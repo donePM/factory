@@ -218,13 +218,13 @@ const en = {
   'proj.dev': 'For developers: commands and all rules as JSON',
   'proj.devHint': 'Invalid JSON or values are rejected. The fields above win over the JSON.',
   'proj.manage': 'Manage project',
-  'proj.hide': 'Hide project',
+  'proj.hide': 'Archive project',
   'proj.hideHint':
-    'It leaves the control room. The factory picks up no new tasks and starts no more steps for it. You can show it again any time.',
-  'proj.show': 'Show project again',
+    'It moves to the archive. The factory picks up no new tasks and starts no more steps for it. You can reactivate it any time.',
+  'proj.show': 'Reactivate',
   'proj.showHint': 'It comes back to the control room and the factory works on it again.',
   'proj.hiddenNote':
-    'This project is hidden: the factory picks up no new tasks and starts no more steps for it.',
+    'This project is archived: the factory picks up no new tasks and starts no more steps for it.',
   'proj.delete': 'Delete project',
   'proj.deleteHint':
     'Removes the project with its sources, tasks and history from the factory. The repository itself stays untouched. Only possible when no task is open.',
@@ -232,11 +232,16 @@ const en = {
   'proj.deleteGo': 'Delete for good',
   'toast.saved': 'Saved',
   'toast.added': 'Source added',
-  'toast.hidden': 'Project hidden',
-  'toast.shown': 'Project shown again',
+  'toast.hidden': 'Project archived',
+  'toast.shown': 'Project reactivated',
   'toast.deleted': 'Project deleted',
-  'home.hidden': 'Hidden:',
-  'home.unhide': 'Show',
+  'home.archive': 'Archive',
+  'archive.title': 'Archive',
+  'archive.hint': 'Archived projects: the factory does not work on them. Reactivate one to bring it back.',
+  'archive.project': 'Project',
+  'archive.repo': 'Repository',
+  'archive.since': 'Archived',
+  'archive.empty': 'No archived projects.',
 } as const;
 
 export type Key = keyof typeof en;
@@ -461,13 +466,13 @@ const de: Record<Key, string> = {
   'proj.dev': 'Für Entwickler: Befehle und alle Regeln als JSON',
   'proj.devHint': 'Ungültiges JSON oder ungültige Werte werden abgelehnt. Die Felder oben gehen vor.',
   'proj.manage': 'Projekt verwalten',
-  'proj.hide': 'Projekt ausblenden',
+  'proj.hide': 'Projekt archivieren',
   'proj.hideHint':
-    'Es verschwindet aus dem Leitstand. Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür. Jederzeit wieder einblendbar.',
-  'proj.show': 'Projekt wieder einblenden',
+    'Es wandert ins Archiv. Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür. Jederzeit reaktivierbar.',
+  'proj.show': 'Reaktivieren',
   'proj.showHint': 'Es erscheint wieder im Leitstand und die Factory arbeitet wieder daran.',
   'proj.hiddenNote':
-    'Dieses Projekt ist ausgeblendet: Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür.',
+    'Dieses Projekt ist archiviert: Die Factory holt keine neuen Aufgaben und startet keine weiteren Schritte dafür.',
   'proj.delete': 'Projekt löschen',
   'proj.deleteHint':
     'Entfernt das Projekt mit Quellen, Aufgaben und Verlauf aus der Factory. Das Repository selbst bleibt unberührt. Geht nur, wenn keine Aufgabe mehr offen ist.',
@@ -475,11 +480,16 @@ const de: Record<Key, string> = {
   'proj.deleteGo': 'Endgültig löschen',
   'toast.saved': 'Gespeichert',
   'toast.added': 'Quelle hinzugefügt',
-  'toast.hidden': 'Projekt ausgeblendet',
-  'toast.shown': 'Projekt wieder eingeblendet',
+  'toast.hidden': 'Projekt archiviert',
+  'toast.shown': 'Projekt reaktiviert',
   'toast.deleted': 'Projekt gelöscht',
-  'home.hidden': 'Ausgeblendet:',
-  'home.unhide': 'Einblenden',
+  'home.archive': 'Archiv',
+  'archive.title': 'Archiv',
+  'archive.hint': 'Archivierte Projekte: Die Factory arbeitet nicht daran. Reaktivieren holt eines zurück.',
+  'archive.project': 'Projekt',
+  'archive.repo': 'Repository',
+  'archive.since': 'Archiviert',
+  'archive.empty': 'Keine archivierten Projekte.',
 };
 
 export type Lang = 'en' | 'de';

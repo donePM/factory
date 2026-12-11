@@ -20,9 +20,12 @@ export const PlannerOutputSchema = z.object({
         title: z.string().min(1),
         plan_markdown: z.string().min(1),
         estimated_files: z.array(z.string()),
+        /** Index of an earlier slice this one builds on; without it the slice can run in parallel. */
+        after: z.number().int().min(0).optional(),
       }),
     )
-    .max(6)
+    // shortcut: a safety cap only; raise it if a PRD ever needs more slices.
+    .max(1000)
     .default([]),
 });
 export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;

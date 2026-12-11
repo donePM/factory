@@ -46,17 +46,28 @@ export function coderPrompt(input: CoderInput): string {
 
 /** Planner prompt per doc 03 §3 (PLANNING): read the repo, plan the PRD, split it when it is too big. */
 export function plannerPrompt(input: PlannerInput): string {
-  return [
+  const parts = [
     `You are the planning agent of a software factory. Feature: "${input.title}".`,
-    'Read the repository in the current working directory; do not change any file.',
+    'Do not change any file. First read the repository in the current working directory: the code and every Markdown file (*.md) you can find. Open the images the Markdown files link to (mockups, screenshots); they are part of the requirements.',
     '## Work items',
     ...input.workItems.map((w) => `### ${w.title}\n\n${w.body}`),
+  ];
+  if (input.brief) {
+    parts.push(
+      '## Your part',
+      'This package is one slice of a bigger split. Plan only this part of the work items; the other slices cover the rest:',
+      input.brief,
+    );
+  }
+  parts.push(
     '## Task',
-    'Write an execution plan for a coding agent and list every file you expect to change. Set ux_relevant when the change touches the user interface.',
-    `If the plan touches more than ${input.maxFiles} files, add 2 to 6 split_recommendations: sub-slices with their own plan and files, each mergeable on its own, in merge order. Otherwise leave split_recommendations empty.`,
+    'Compare every requirement with what the repository already has and plan only what is missing. Write an execution plan for a coding agent and list every file you expect to change. Set ux_relevant when the change touches the user interface.',
+    `If the plan touches more than ${input.maxFiles} files, split it into as many split_recommendations as it needs: small sub-slices with their own plan and files, each mergeable on its own, in merge order. Aim for at most ${input.maxFiles} files per slice. Set "after" to the index (0-based) of an earlier slice only when a slice builds on it; slices without "after" run in parallel. Otherwise leave split_recommendations empty.`,
+    'End plan_markdown with two lists so no requirement gets lost: "## Requirement -> slice" (every open requirement and the slice title that implements it) and "## Requirement -> already done" (every requirement the repository already meets, with the file that shows it).',
     '## Answer',
-    'Finish with a JSON object: {"plan_markdown": string, "estimated_files": string[], "ux_relevant": boolean, "split_recommendations": [{"title": string, "plan_markdown": string, "estimated_files": string[]}]}.',
-  ].join('\n\n');
+    'Finish with a JSON object: {"plan_markdown": string, "estimated_files": string[], "ux_relevant": boolean, "split_recommendations": [{"title": string, "plan_markdown": string, "estimated_files": string[], "after"?: number}]}.',
+  );
+  return parts.join('\n\n');
 }
 
 /** Security gate prompt per doc 03 §3: the diff and dependency changes; strictness is applied by the factory. */

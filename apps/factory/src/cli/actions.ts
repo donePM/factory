@@ -182,7 +182,9 @@ export async function splitPackage(
     context: { slices: slices.map((s) => s.title) },
     // shortcut: the parent's worktree stays on disk until a cleanup; harmless, it is never claimed again.
     also: async (client, parent) => {
-      await insertSubSlices(client, parent, slices, parent.ux_relevant, actor);
+      // A human split stays a chain: each slice builds on the one before.
+      const chain = slices.map((s, i) => (i ? { ...s, after: i - 1 } : s));
+      await insertSubSlices(client, parent, chain, parent.ux_relevant, actor);
     },
   });
 }
