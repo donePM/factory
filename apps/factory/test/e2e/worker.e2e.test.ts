@@ -205,8 +205,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     const deps = workerDeps(pool, env.dataDir);
     const first = await addItem(pool, env.project, 'First', fileBlock('src/a.txt', 'a\n'));
     const next = await addItem(pool, env.project, 'Next', fileBlock('src/b.txt', 'b\n'));
-    await pool.query('UPDATE execution_packages SET depends_on_package_id = $1 WHERE id = $2', [
-      first.id,
+    await pool.query('UPDATE execution_packages SET depends_on_package_ids = $1 WHERE id = $2', [
+      [first.id],
       next.id,
     ]);
     await cancelPackage(pool, first.id, 'cli:test');
@@ -818,7 +818,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     });
   });
 
-  it('24: splits a PRD above max_files into chained sub-slices', async () => {
+  it('24: splits a PRD above max_files into sub-slices; a slice waits for all slices it builds on', async () => {
     env = await setupProject(pool, {
       policy: { pr_and_integration: { pr_size_guardrails: { max_files: 2 } } },
     });
@@ -841,7 +841,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
         plan_markdown: 'big plan',
         estimated_files: ['src/a.txt', 'src/b.txt', 'src/c.txt'],
         ux_relevant: true,
-        split_recommendations: [slice(1), { ...slice(2), after: 0 }],
+        split_recommendations: [slice(1), slice(2), { ...slice(3), after: [0, 1] }],
       }),
     );
     const parent = await addItem(pool, env.project, 'Big feature', '', [], 'prd');
@@ -858,33 +858,42 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await stateOf(pool, parent.id)).toBe('CANCELLED');
     expect((await reasons(pool, parent.id)).at(-1)).toBe('SPLIT');
     const { rows: kids } = await pool.query(
-      `SELECT id, title, depends_on_package_id, execution_plan_markdown, loop_type, ux_relevant
+      `SELECT id, title, depends_on_package_ids, execution_plan_markdown, loop_type, ux_relevant
          FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
       [parent.id],
     );
     expect(kids.map((k) => [k.title, k.execution_plan_markdown, k.loop_type, k.ux_relevant])).toEqual([
       ['part-1', 'do 1', 'PRD_FEATURE', true],
       ['part-2', 'do 2', 'PRD_FEATURE', true],
+      ['part-3', 'do 3', 'PRD_FEATURE', true],
     ]);
-    const [one, two] = kids;
-    expect(one.depends_on_package_id).toBeNull();
-    expect(two.depends_on_package_id).toBe(one.id);
-    // Packages that waited for the parent now wait for the last sub-slice.
-    expect((await getPackage(pool, later.id))?.depends_on_package_id).toBe(two.id);
+    const [one, two, three] = kids;
+    expect(one.depends_on_package_ids).toEqual([]);
+    expect(two.depends_on_package_ids).toEqual([]);
+    expect(three.depends_on_package_ids).toEqual([one.id, two.id]);
+    // Packages that waited for the parent now wait for every sub-slice.
+    expect((await getPackage(pool, later.id))?.depends_on_package_ids).toEqual([one.id, two.id, three.id]);
     expect(await stateOf(pool, one.id)).toBe('AWAITING_HUMAN_APPROVAL');
-    expect(await stateOf(pool, two.id)).toBe('READY');
+    expect(await stateOf(pool, two.id)).toBe('AWAITING_HUMAN_APPROVAL');
+    expect(await stateOf(pool, three.id)).toBe('READY');
 
     await approvePackage(pool, one.id.slice(0, 8), 'cli:test');
-    await runUntil(deps, async () => (await stateOf(pool, two.id)) === 'AWAITING_HUMAN_APPROVAL', [
-      one.id,
-      two.id,
-    ]);
+    await runUntil(deps, async () => (await stateOf(pool, one.id)) === 'COMPLETED', [one.id]);
+    await drain(deps);
+    // part-3 still waits for part-2.
+    expect(await stateOf(pool, three.id)).toBe('READY');
     await approvePackage(pool, two.id.slice(0, 8), 'cli:test');
-    await runUntil(deps, async () => (await stateOf(pool, later.id)) === 'COMPLETED', [two.id, later.id]);
+    await runUntil(deps, async () => (await stateOf(pool, three.id)) === 'AWAITING_HUMAN_APPROVAL', [
+      two.id,
+      three.id,
+    ]);
+    await approvePackage(pool, three.id.slice(0, 8), 'cli:test');
+    await runUntil(deps, async () => (await stateOf(pool, later.id)) === 'COMPLETED', [three.id, later.id]);
 
     expect(deps.runner.plannerCalls).toHaveLength(1);
     expect(await env.remote.show('main', 'src/part-1.txt')).toBe('do 1');
     expect(await env.remote.show('main', 'src/part-2.txt')).toBe('do 2');
+    expect(await env.remote.show('main', 'src/part-3.txt')).toBe('do 3');
     expect(await env.remote.show('main', 'src/after.txt')).toBe('a');
     expect(deps.runner.reviewerCalls.map((c) => c.kind)).toContain('UX_A11Y');
   });
@@ -924,13 +933,13 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     await drain(deps);
 
     const { rows: kids } = await pool.query(
-      `SELECT title, depends_on_package_id, execution_plan_markdown, slice_brief_markdown
+      `SELECT title, depends_on_package_ids, execution_plan_markdown, slice_brief_markdown
          FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
       [parent.id],
     );
-    expect(kids.map((k) => [k.title, k.depends_on_package_id, k.slice_brief_markdown])).toEqual([
-      ['big', null, 'do big'],
-      ['small', null, null],
+    expect(kids.map((k) => [k.title, k.depends_on_package_ids, k.slice_brief_markdown])).toEqual([
+      ['big', [], 'do big'],
+      ['small', [], null],
     ]);
     expect(kids[0].execution_plan_markdown).toBe('own do big');
     expect(deps.runner.plannerCalls.map((c) => c.brief)).toEqual([undefined, 'do big']);
@@ -990,7 +999,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     await splitPackage(pool, b.id, 'ui:test', 'Part A\nfiles: src/a.txt\ndo a\n---\nPart B\ndo b');
     expect(await stateOf(pool, b.id)).toBe('CANCELLED');
     const { rows: kids } = await pool.query(
-      `SELECT id, title, execution_plan_markdown, scope_hints_json, depends_on_package_id, state
+      `SELECT id, title, execution_plan_markdown, scope_hints_json, depends_on_package_ids, state
          FROM execution_packages WHERE parent_package_id = $1 ORDER BY title`,
       [b.id],
     );
@@ -998,7 +1007,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       ['Part A', 'do a', ['src/a.txt'], 'READY'],
       ['Part B', 'do b', [], 'READY'],
     ]);
-    expect(kids[1].depends_on_package_id).toBe(kids[0].id);
+    expect(kids[1].depends_on_package_ids).toEqual([kids[0].id]);
     expect((await listTransitions(pool, b.id)).at(-1)).toMatchObject({
       reason_code: 'SPLIT',
       actor: 'ui:test',

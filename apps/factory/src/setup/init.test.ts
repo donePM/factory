@@ -69,7 +69,7 @@ describe('project init', () => {
     expect(proj).toMatchObject({ execution_target: 'macos', repo_url: remote, default_branch: 'main' });
     expect(proj?.commands_json).toMatchObject({ test: 'scripts/test.sh --disable-sandbox' });
     const { rows } = await db.pool.query<{ title: string; body: string; depends: boolean }>(
-      `SELECT p.title, wi.body_markdown AS body, p.depends_on_package_id IS NOT NULL AS depends
+      `SELECT p.title, wi.body_markdown AS body, cardinality(p.depends_on_package_ids) > 0 AS depends
          FROM execution_packages p
          JOIN package_work_items pw ON pw.package_id = p.id
          JOIN work_items wi ON wi.id = pw.work_item_id
