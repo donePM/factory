@@ -25,7 +25,9 @@ export const load: PageServerLoad = async ({ url }) => {
   const everything = (await listPackages(db())).filter((p) => shownIds.has(p.project_id));
   const all = (project ? everything.filter((p) => p.project_id === project.id) : everything).reverse();
   const byId = new Map(everything.map((p) => [p.id, p]));
-  const active = (p: PackageRow) => !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
+  // A worker holds it. READY never counts: a worker holds it only briefly to check whether it may start.
+  const active = (p: PackageRow) =>
+    p.state !== 'READY' && !!p.lease_expires_at && p.lease_expires_at.getTime() > now;
   // A package with slices ended in planning (CANCELLED, SPLIT): shown as split, not as stopped.
   const parents = new Set(everything.map((p) => p.parent_package_id));
   const stageFor = (p: PackageRow) => stageOf(p.state, parents.has(p.id));
