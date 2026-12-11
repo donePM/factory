@@ -14,8 +14,13 @@ type Handler = (gh: GithubClient, row: OutboxRow, deps: WorkerDeps) => Promise<v
 
 const GITHUB: Record<string, Handler> = {
   async OPEN_PR(gh, row, { pool }) {
-    const pr = await gh.createPr(OpenPrPayloadSchema.parse(row.payload_json));
-    if (row.package_id) await setPackagePr(pool, row.package_id, pr.number, pr.html_url);
+    const pr = await gh.createPr(OpenPrPayloadSchema.parse(row.payload_json)).catch((err: unknown) => {
+      // The branch already landed in the target (merged locally meanwhile): no PR to open.
+      if (err instanceof HttpError && err.status === 422 && /No commits between/.test(err.message))
+        return null;
+      throw err;
+    });
+    if (pr && row.package_id) await setPackagePr(pool, row.package_id, pr.number, pr.html_url);
   },
   /** The worker fast-forwarded the target; GitHub then marks the PR merged by itself. */
   async MERGE_PR(gh, row) {

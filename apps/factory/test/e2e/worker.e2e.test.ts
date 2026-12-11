@@ -551,6 +551,30 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(calls.every((c) => c.auth === 'Bearer inst-o/r')).toBe(true);
   });
 
+  it('16b: drops OPEN_PR when the branch is already in the target (422 no commits)', async () => {
+    env = await setupProject(pool);
+    const stub: typeof fetch = async () =>
+      Response.json(
+        { message: 'Validation Failed', errors: [{ message: 'No commits between main and factory/x' }] },
+        { status: 422 },
+      );
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(
+      pool,
+      env.project,
+      'Migration',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+    );
+    await drain(deps);
+    expect(await dispatchOnce(deps)).toBe(1);
+    const row = (await listOutbox(pool)).find((r) => r.package_id === pkg.id && r.action_type === 'OPEN_PR');
+    expect(row?.status).toBe('SENT');
+    expect((await getPackage(pool, pkg.id))?.pr_number).toBeNull();
+  });
+
   it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {
     env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
     const deps = workerDeps(pool, env.dataDir);
