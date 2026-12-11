@@ -77,6 +77,17 @@ export const PolicySchema = z.object({
       max_tokens_per_package: z.number().int().positive().optional(),
     })
     .prefault({}),
+  /** Feedback on the GitHub issues and PRs a package works on. */
+  tracker: z
+    .object({
+      assign: z.boolean().default(true),
+      /** GitHub login to assign; empty assigns nobody (a GitHub App cannot be an assignee). */
+      assignee: z.string().default(''),
+      in_progress_label: z.string().default('factory:in-progress'),
+      /** Issues only; PRs are never closed. */
+      on_done: z.enum(['comment', 'close']).default('comment'),
+    })
+    .prefault({}),
 });
 export type Policy = z.infer<typeof PolicySchema>;
 

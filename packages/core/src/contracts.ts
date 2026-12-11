@@ -147,3 +147,15 @@ export const UpdatePrPayloadSchema = z.object({
   comment: z.string().min(1),
 });
 export type UpdatePrPayload = z.infer<typeof UpdatePrPayloadSchema>;
+
+/** Assign, label, comment on and maybe close a GitHub issue or PR (through the issues API). */
+export const TrackIssuePayloadSchema = z.object({
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  number: z.number().int().positive(),
+  assignees: z.array(z.string().min(1)).default([]),
+  add_label: z.string().min(1).optional(),
+  remove_label: z.string().min(1).optional(),
+  comment: z.string().min(1).optional(),
+  close: z.boolean().default(false),
+});
+export type TrackIssuePayload = z.infer<typeof TrackIssuePayloadSchema>;

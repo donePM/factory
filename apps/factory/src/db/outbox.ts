@@ -47,13 +47,16 @@ export async function enqueue(
 /** Claims due events (and stale PROCESSING ones) and counts the attempt. */
 export async function claimDue(db: Db, limit: number): Promise<OutboxRow[]> {
   const { rows } = await db.query<OutboxRow>(
-    `UPDATE egress_outbox
-        SET status = 'PROCESSING', attempts = attempts + 1,
-            next_retry_at = now() + make_interval(secs => $2)
-      WHERE id IN (SELECT id FROM egress_outbox
-                    WHERE status IN ('PENDING', 'PROCESSING') AND next_retry_at <= now()
-                    ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
-      RETURNING *`,
+    // RETURNING has no order: events of one issue (start before done) must go out in id order.
+    `WITH claimed AS (
+       UPDATE egress_outbox
+          SET status = 'PROCESSING', attempts = attempts + 1,
+              next_retry_at = now() + make_interval(secs => $2)
+        WHERE id IN (SELECT id FROM egress_outbox
+                      WHERE status IN ('PENDING', 'PROCESSING') AND next_retry_at <= now()
+                      ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
+        RETURNING *)
+     SELECT * FROM claimed ORDER BY id`,
     [limit, PROCESSING_LEASE_SECONDS],
   );
   return rows;

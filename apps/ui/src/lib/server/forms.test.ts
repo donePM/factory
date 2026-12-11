@@ -36,12 +36,15 @@ describe('policyFields', () => {
           '{"pr_and_integration":{"max_open_factory_prs":2,"auto_merge":{"enabled":true,"allowed_loop_types":[]}},"gates":{"ux_review":"never"}}',
         max_open_factory_prs: '5',
         max_implement_attempts: '',
+        assignee: ' rokde ',
+        close_done: 'on',
       }),
     );
     expect(p).toEqual({
       pr_and_integration: { max_open_factory_prs: 5, auto_merge: { enabled: false, allowed_loop_types: [] } },
       gates: { ux_review: 'never' },
       budgets: {},
+      tracker: { assignee: 'rokde', on_done: 'close' },
     });
   });
 });

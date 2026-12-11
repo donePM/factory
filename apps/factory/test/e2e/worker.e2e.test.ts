@@ -575,6 +575,42 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await getPackage(pool, pkg.id))?.pr_number).toBeNull();
   });
 
+  it('16c: marks the GitHub issue in progress and closes it when its packages are done', async () => {
+    env = await setupProject(pool, { policy: { tracker: { assignee: 'rokde', on_done: 'close' } } });
+    const calls: { req: string; body: string }[] = [];
+    const stub: typeof fetch = async (url, init) => {
+      const req = `${init?.method} ${String(url).replace('https://api.github.com', '')}`;
+      calls.push({ req, body: String(init?.body ?? '') });
+      if (req === 'POST /repos/o/r/pulls')
+        return Response.json({ number: 9, html_url: 'https://github.com/o/r/pull/9', state: 'open' });
+      return Response.json({});
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Small', fileBlock('src/small.txt', 's\n'));
+    await pool.query(
+      `UPDATE work_items SET external_url = 'https://github.com/o/r/issues/5', item_kind = 'issue'
+        WHERE id IN (SELECT work_item_id FROM package_work_items WHERE package_id = $1)`,
+      [pkg.id],
+    );
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('COMPLETED');
+    while ((await dispatchOnce(deps)) > 0);
+    const issue = calls.filter((c) => c.req.includes('/issues/5'));
+    expect(issue.map((c) => c.req)).toEqual([
+      'POST /repos/o/r/issues/5/assignees',
+      'POST /repos/o/r/issues/5/labels',
+      'POST /repos/o/r/issues/5/comments',
+      'DELETE /repos/o/r/issues/5/labels/factory%3Ain-progress',
+      'POST /repos/o/r/issues/5/comments',
+      'PATCH /repos/o/r/issues/5',
+    ]);
+    expect(issue[0]?.body).toContain('rokde');
+    expect(issue[5]?.body).toContain('closed');
+  });
+
   it('20: backpressure holds new packages in READY while max_open_factory_prs is reached', async () => {
     env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
     const deps = workerDeps(pool, env.dataDir);

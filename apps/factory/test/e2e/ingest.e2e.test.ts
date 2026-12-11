@@ -459,8 +459,15 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     expect(await env.remote.show('fix-me', 'src/author.txt')).toBe('mine');
     expect(await env.remote.head('main')).toBe(mainBefore);
 
-    expect(await dispatchOnce(deps)).toBe(1);
-    expect(calls).toEqual(['POST /repos/o/r/issues/30/comments']);
+    // In progress on the PR, the fix comment, then label off and a summary (no assignee set, PR stays open).
+    expect(await dispatchOnce(deps)).toBe(3);
+    expect(calls).toEqual([
+      'POST /repos/o/r/issues/30/labels',
+      'POST /repos/o/r/issues/30/comments',
+      'POST /repos/o/r/issues/30/comments',
+      'DELETE /repos/o/r/issues/30/labels/factory%3Ain-progress',
+      'POST /repos/o/r/issues/30/comments',
+    ]);
   });
 
   it('26: escalates instead of force-pushing over an author commit pushed during the run', async () => {
