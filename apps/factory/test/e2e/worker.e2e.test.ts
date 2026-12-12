@@ -17,7 +17,7 @@ import {
   splitPackage,
 } from '../../src/cli/actions.ts';
 import { setPause } from '../../src/db/control.ts';
-import { listOutbox } from '../../src/db/outbox.ts';
+import { enqueue, listOutbox } from '../../src/db/outbox.ts';
 import { getPackage, listTransitions } from '../../src/db/packages.ts';
 import { listReviews } from '../../src/db/reviews.ts';
 import { createManualItem } from '../../src/db/work-items.ts';
@@ -282,8 +282,17 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     const open = await addItem(pool, env.project, 'Open', fileBlock('src/b.txt', 'b\n'));
     await pool.query('UPDATE execution_packages SET pr_number = 3 WHERE id = $1', [merged.id]);
     await pool.query('UPDATE execution_packages SET pr_number = 4 WHERE id = $1', [open.id]);
+    // Cancelled long ago: no longer asked about, or the poll grows with every cancelled PR.
+    const old = await addItem(pool, env.project, 'Old', fileBlock('src/c.txt', 'c\n'));
+    await pool.query('UPDATE execution_packages SET pr_number = 3 WHERE id = $1', [old.id]);
+    await cancelPackage(pool, old.id, 'cli:test');
+    await pool.query(
+      `UPDATE state_transitions SET created_at = now() - interval '8 days' WHERE package_id = $1`,
+      [old.id],
+    );
 
     expect(await mergedOutsideOnce(deps)).toEqual([merged.id]);
+    expect(await stateOf(pool, old.id)).toBe('CANCELLED');
     expect(await stateOf(pool, merged.id)).toBe('COMPLETED');
     expect(await stateOf(pool, open.id)).toBe('READY');
     expect(await reasons(pool, merged.id)).toContain('HUMAN_MERGED_OUTSIDE');
@@ -764,6 +773,58 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await getPackage(pool, pkg.id))?.pr_number).toBeNull();
   });
 
+  it('16c: a failed event holds back the later events of its package, in order', async () => {
+    env = await setupProject(pool);
+    const calls: string[] = [];
+    let fail = true;
+    const stub: typeof fetch = async (url, init) => {
+      const req = `${init?.method ?? 'GET'} ${new URL(String(url)).pathname}`;
+      calls.push(req);
+      if (req === 'POST /repos/o/r/pulls') {
+        if (fail) return new Response('boom', { status: 500 });
+        return Response.json(
+          { number: 9, html_url: 'https://github.com/o/r/pull/9', state: 'open' },
+          { status: 201 },
+        );
+      }
+      return Response.json({}, { status: 201 });
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(
+      pool,
+      env.project,
+      'Migration',
+      fileBlock('database/migrations/001.sql', 'a;\n'),
+    );
+    await drain(deps);
+    await enqueue(pool, {
+      projectId: env.project.id,
+      packageId: pkg.id,
+      target: 'github',
+      action: 'UPDATE_PR',
+      key: `16c-${pkg.id}`,
+      payload: { repo: 'o/r', pr_number: 9, comment: 'later' },
+    });
+
+    expect(await dispatchOnce(deps)).toBe(0);
+    expect(calls).toEqual(['POST /repos/o/r/pulls']);
+    const update = (await listOutbox(pool)).find(
+      (r) => r.package_id === pkg.id && r.action_type === 'UPDATE_PR',
+    );
+    expect(update).toMatchObject({ status: 'PENDING', attempts: 0 });
+    expect(await dispatchOnce(deps)).toBe(0); // OPEN_PR not due yet, the comment waits for it
+    expect(calls).toHaveLength(1);
+
+    fail = false;
+    await pool.query('UPDATE egress_outbox SET next_retry_at = now() WHERE package_id = $1', [pkg.id]);
+    expect(await dispatchOnce(deps)).toBe(2);
+    expect(calls.slice(1)).toEqual(['POST /repos/o/r/pulls', 'POST /repos/o/r/issues/9/comments']);
+    await pool.query('DELETE FROM egress_outbox WHERE package_id = $1', [pkg.id]);
+  });
+
   it('16c: marks the GitHub issue in progress and closes it when its packages are done', async () => {
     env = await setupProject(pool, { policy: { tracker: { assignee: 'rokde', on_done: 'close' } } });
     const calls: { req: string; body: string }[] = [];
@@ -846,6 +907,25 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       '## test: failure\n\nError: expected fixed, got broken',
     );
     expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
+  });
+
+  it('16f: a failing check-runs call waits like a running CI instead of failing the step', async () => {
+    env = await setupProject(pool);
+    let polls = 0;
+    const stub: typeof fetch = async (url) => {
+      if (String(url).includes('/check-runs?'))
+        return polls++ < 4 ? new Response('bad gateway', { status: 502 }) : Response.json(GREEN);
+      return Response.json({});
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Flaky API', fileBlock('src/a.txt', 'a\n'));
+    await runUntil(deps, async () => (await stateOf(pool, pkg.id)) === 'COMPLETED', [pkg.id]);
+    expect(polls).toBeGreaterThan(4);
+    expect(await reasons(pool, pkg.id)).toContain('CI_PENDING');
+    expect(await reasons(pool, pkg.id)).not.toContain('INFRA_ERROR');
   });
 
   it('16e: merges when GitHub cancelled the CI job for lack of a runner', async () => {

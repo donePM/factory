@@ -3,7 +3,7 @@ import { humanTransition } from '../db/packages.ts';
 import { githubClient, parseGithubRepo } from '../egress/github.ts';
 import type { WorkerDeps } from '../worker/context.ts';
 
-// Any open package, or a cancelled one, whose PR someone merged on GitHub.
+// Any open package, or one cancelled in the last week, whose PR someone merged on GitHub.
 const FROM = PACKAGE_STATES.filter((s: PackageState) => !TERMINAL_STATES.includes(s) || s === 'CANCELLED');
 
 /**
@@ -17,7 +17,9 @@ export async function mergedOutsideOnce(deps: WorkerDeps): Promise<string[]> {
   const { rows } = await deps.pool.query<{ id: string; pr_number: number; repo_url: string }>(
     `SELECT p.id, p.pr_number, j.repo_url FROM execution_packages p JOIN projects j ON j.id = p.project_id
       WHERE p.pr_number IS NOT NULL AND j.is_active AND p.state = ANY($1::text[])
-        AND (p.lease_expires_at IS NULL OR p.lease_expires_at < now())`,
+        AND (p.lease_expires_at IS NULL OR p.lease_expires_at < now())
+        AND (p.state <> 'CANCELLED' OR EXISTS (SELECT 1 FROM state_transitions t WHERE t.package_id = p.id
+              AND t.to_state = 'CANCELLED' AND t.created_at > now() - interval '7 days'))`,
     [FROM],
   );
   const done: string[] = [];

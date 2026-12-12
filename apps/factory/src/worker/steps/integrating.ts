@@ -1,4 +1,4 @@
-import { bump, ciState, decideMerge, exhaustedBudget } from '@factory/core';
+import { bump, type CiState, ciState, decideMerge, exhaustedBudget } from '@factory/core';
 import { acquireBranchLock, releaseBranchLock } from '../../db/locks.ts';
 import { enqueue, openFactoryPrs } from '../../db/outbox.ts';
 import {
@@ -260,7 +260,12 @@ async function awaitCi(
   const { cfg, pool } = ctx;
   if (!ctx.github) return 'green';
   const gh = githubClient(ctx.github);
-  const ci = ciState(await gh.checkRuns(repo, head));
+  // GitHub unreadable is no verdict: wait as for a running CI, CI_TIMEOUT bounds it.
+  const runs = await gh.checkRuns(repo, head).catch((err: unknown) => {
+    ctx.log.warn({ err, pkg: pkg.id }, 'check runs unreadable');
+    return null;
+  });
+  const ci: CiState = runs ? ciState(runs) : { state: 'pending', failed: [] };
   if (ci.state === 'passed') return 'green';
   if (ci.state === 'failed') {
     const logs = await Promise.all(
