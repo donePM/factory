@@ -44,7 +44,7 @@ export async function ensureWorktree(
 export async function resetWorktree(worktreePath: string, opts: GitOptions = {}): Promise<void> {
   await git(worktreePath, ['rebase', '--abort'], { ...opts, allowFail: true });
   await git(worktreePath, ['reset', '--hard', 'HEAD'], opts);
-  await git(worktreePath, ['clean', '-fd'], opts);
+  await git(worktreePath, ['clean', '-ffd'], opts);
 }
 
 /** Commits everything (decision 6). Returns the new sha, or null when there was nothing to commit. */

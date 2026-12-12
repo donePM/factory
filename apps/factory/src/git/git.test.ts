@@ -110,6 +110,22 @@ describe('git layer', () => {
     expect(await commitAll(wt, 'with hook')).not.toBeNull();
   });
 
+  it('runs no filter of a nested repo planted in the worktree', async () => {
+    const evil = join(wt, 'evil');
+    const marker = join(wt, '..', 'pwned');
+    const id = ['-c', 'user.name=x', '-c', 'user.email=x@x'];
+    await git(wt, ['init', '-q', 'evil']);
+    await edit('evil/f', 'v\n');
+    await git(evil, ['add', 'f']);
+    await git(evil, [...id, 'commit', '-qm', 'i']);
+    await git(evil, ['config', 'filter.x.clean', `touch ${marker}; cat`]);
+    await edit('evil/.gitattributes', '* filter=x\n');
+    await edit('evil/f', 'w\n');
+    await commitAll(wt, 'nested');
+    await git(wt, ['status', '--porcelain']);
+    await expect(readFile(marker)).rejects.toThrow();
+  });
+
   it('rebases cleanly, pushes the branch with lease and fast-forwards the target', async () => {
     await edit('src/new.txt', 'new\n');
     await commitAll(wt, 'feature');

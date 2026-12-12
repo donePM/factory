@@ -15,6 +15,7 @@ describe('seatbelt', () => {
     expect(p).toContain('(allow file-write* (subpath "/Users/u/data/wt")');
     expect(p).toContain('(deny network-outbound (remote ip))');
     expect(seatbeltProfile(box, '/w', true)).not.toContain('(remote ip)');
+    expect(seatbeltProfile(box, '/w', true)).toContain('(deny network-outbound (remote ip "localhost:*"))');
     expect(seatbeltProfile(box, '/w', true)).toContain('(path-literal "/Users/u/.orbstack/run/docker.sock")');
     expect(p).toContain('(remote unix-socket (subpath "/Users/u/Library/Group Containers"))');
     expect(p).toContain('(regex #"^/private/var/run/com\\.apple\\.launchd\\.")');
@@ -33,6 +34,8 @@ describe('seatbelt', () => {
     expect(s.permissions.deny).toContain('Read(//Users/u/.ssh/**)');
     expect(s.sandbox.filesystem.denyWrite).toEqual(['/Users/u/data/wt/.git']);
     expect(s.permissions.deny).toContain('Edit(//Users/u/data/wt/.git)');
+    expect(s.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
+    expect(s.permissions.deny).toEqual(expect.arrayContaining(['WebFetch', 'WebSearch']));
   });
 
   describe.runIf(process.platform === 'darwin')('sandbox-exec', () => {

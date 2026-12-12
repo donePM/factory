@@ -11,7 +11,7 @@ import { hydrateProject, listProjects, type Project } from '../db/projects.ts';
 import { listSources, type SourceRow } from '../db/sources.ts';
 import { HttpError, parseGithubRepo } from '../egress/github.ts';
 import type { WorkerDeps } from '../worker/context.ts';
-import { fetchGithubIssues, fetchGithubPrs } from './github.ts';
+import { fetchGithubIssues, fetchGithubPrs, TRUSTED_AUTHORS } from './github.ts';
 import { fetchJiraIssues } from './jira.ts';
 import type { FetchResult, IngestItem } from './types.ts';
 
@@ -30,11 +30,20 @@ export async function ingestOnce(deps: WorkerDeps): Promise<void> {
       await upsertAll(deps, project, source, res.items);
       // Items the factory never packaged are forgotten once closed (CANCELLED by the upsert); the PR list
       // holds only open PRs, so one missing from it was merged or closed on GitHub.
+      // A stranger's closed issue stays: reopened after an edit, it must not come back with a fresh text.
       // shortcut: assumes at most 100 open PRs (one page), see fetchGithubPrs.
       await deps.pool.query(
         `DELETE FROM work_items WHERE ingest_source_id = $1 AND status = ANY($2::text[])
-            AND (status = 'CANCELLED' OR ($3 AND NOT (external_id = ANY($4::text[]))))`,
-        [source.id, OPEN_STATUSES, source.source_type === 'github_prs', res.items.map((i) => i.externalId)],
+            AND ((status = 'CANCELLED' AND coalesce(raw_payload_json->>'author_association', $5) = ANY($6::text[]))
+                 OR ($3 AND NOT (external_id = ANY($4::text[]))))`,
+        [
+          source.id,
+          OPEN_STATUSES,
+          source.source_type === 'github_prs',
+          res.items.map((i) => i.externalId),
+          TRUSTED_AUTHORS[0],
+          TRUSTED_AUTHORS,
+        ],
       );
       await deps.pool.query(
         'UPDATE project_ingest_sources SET sync_cursor = $2, last_synced_at = now() WHERE id = $1',

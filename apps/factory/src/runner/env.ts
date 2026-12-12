@@ -19,7 +19,8 @@ export function sandboxEnv(
   source: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const names = opts.agentAuth ? [...BASE, ...AGENT_AUTH] : BASE;
-  const env: Record<string, string> = { CI: '1' };
+  // The system gitconfig (Xcode CLT) names the keychain credential helper: no stored token for git here.
+  const env: Record<string, string> = { CI: '1', GIT_CONFIG_NOSYSTEM: '1' };
   for (const name of names) {
     const value = source[name];
     if (value !== undefined) env[name] = value;

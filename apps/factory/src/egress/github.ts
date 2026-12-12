@@ -40,6 +40,14 @@ const MAX_DELAY_SECONDS = 3600;
  * Seconds until the next attempt: retry-after on 429/403, the rate limit window on 429 or an
  * exhausted 403 (x-ratelimit-reset), else 30 s · 2^attempt, at most an hour.
  */
+/** A call that may work later: no answer, a 5xx, or a rate limit (429, or 403 as GitHub sends it). */
+export const transient = (err: unknown): boolean =>
+  !(err instanceof HttpError) ||
+  err.status >= 500 ||
+  err.status === 429 ||
+  (err.status === 403 &&
+    (!!err.headers.get('retry-after') || err.headers.get('x-ratelimit-remaining') === '0'));
+
 export function retryDelay(
   res: { status: number; headers: Headers },
   attempt: number,

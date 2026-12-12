@@ -66,7 +66,8 @@ export function seatbeltProfile(box: Seatbelt, worktree: string, network: boolea
     `(allow file-write* ${subpaths([worktree, ...scratch, '/dev', ...caches(box.home)])})`,
     // file-read-data, not file-read*: path metadata must stay visible, or getcwd breaks.
     box.denyRead.length ? `(deny file-read-data ${subpaths(box.denyRead)})` : '',
-    network ? '' : '(deny network-outbound (remote ip))',
+    // With the network on (setup), local services stay closed: Postgres, the UI, other dev servers.
+    network ? '(deny network-outbound (remote ip "localhost:*"))' : '(deny network-outbound (remote ip))',
     // The Docker socket is a way out of any sandbox (`docker run -v /:/h`); reading it is not, connecting is.
     `(deny network-outbound ${dockerSockets(box.home)
       .map((p) => `(remote unix-socket (path-literal ${q(p)}))`)
@@ -90,8 +91,12 @@ export function claudeSandboxSettings(box: Seatbelt, worktree: string): string {
       filesystem: { denyRead: box.denyRead, allowWrite: [...scratch, ...caches(box.home)], denyWrite: [git] },
     },
     // `/**` matches below a path only: a secret file (the app key) needs its own rule.
+    // Edit/Write/WebFetch run outside the Bash sandbox: writes only in the worktree, no web tools to leak with.
     permissions: {
+      blockWritesOutsideWorkingDirectories: true,
       deny: [
+        'WebFetch',
+        'WebSearch',
         ...box.denyRead.flatMap((p) => ['Read', 'Edit'].flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`])),
         `Edit(/${git})`,
         `Edit(/${git}/**)`,

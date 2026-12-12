@@ -800,13 +800,29 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       fileBlock('database/migrations/001.sql', 'a;\n'),
     );
     await drain(deps);
+    const item = (
+      await pool.query<{ work_item_id: string }>(
+        'SELECT work_item_id FROM package_work_items WHERE package_id = $1',
+        [pkg.id],
+      )
+    ).rows[0]?.work_item_id as string;
     await enqueue(pool, {
       projectId: env.project.id,
       packageId: pkg.id,
+      workItemId: item,
       target: 'github',
       action: 'UPDATE_PR',
       key: `16c-${pkg.id}`,
       payload: { repo: 'o/r', pr_number: 9, comment: 'later' },
+    });
+    // Shares only the work item with the held comment: it waits behind it, in every tick.
+    await enqueue(pool, {
+      projectId: env.project.id,
+      workItemId: item,
+      target: 'github',
+      action: 'UPDATE_PR',
+      key: `16c-last-${pkg.id}`,
+      payload: { repo: 'o/r', pr_number: 9, comment: 'last' },
     });
 
     expect(await dispatchOnce(deps)).toBe(0);
@@ -820,9 +836,14 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
 
     fail = false;
     await pool.query('UPDATE egress_outbox SET next_retry_at = now() WHERE package_id = $1', [pkg.id]);
-    expect(await dispatchOnce(deps)).toBe(2);
-    expect(calls.slice(1)).toEqual(['POST /repos/o/r/pulls', 'POST /repos/o/r/issues/9/comments']);
-    await pool.query('DELETE FROM egress_outbox WHERE package_id = $1', [pkg.id]);
+    await pool.query('UPDATE egress_outbox SET next_retry_at = now() WHERE work_item_id = $1', [item]);
+    expect(await dispatchOnce(deps)).toBe(3);
+    expect(calls.slice(1)).toEqual([
+      'POST /repos/o/r/pulls',
+      'POST /repos/o/r/issues/9/comments',
+      'POST /repos/o/r/issues/9/comments',
+    ]);
+    await pool.query('DELETE FROM egress_outbox WHERE package_id = $1 OR work_item_id = $2', [pkg.id, item]);
   });
 
   it('16g: marks the GitHub issue in progress and closes it when its packages are done', async () => {

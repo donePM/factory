@@ -76,13 +76,14 @@ export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
   if (!deps.github) return 0;
   const gh = githubClient(deps.github);
   let sent = 0;
-  const failed = new Set<string>();
+  const failed = new Map<string, number>(); // key -> retry delay of the event that failed
   for (const row of await claimDue(deps.pool, BATCH)) {
     const keys = [row.package_id, row.work_item_id].filter((k): k is string => k !== null);
-    if (keys.some((k) => failed.has(k))) {
-      // A held row holds its other key too: package and work item share one order.
-      for (const k of keys) failed.add(k);
-      await release(deps.pool, row.id);
+    const wait = Math.max(-1, ...keys.map((k) => failed.get(k) ?? -1));
+    if (wait >= 0) {
+      // Not due before its blocker: the claim query then holds this row's other key in later ticks too.
+      for (const k of keys) failed.set(k, Math.max(wait, failed.get(k) ?? 0));
+      await release(deps.pool, row.id, wait);
       continue;
     }
     try {
@@ -98,7 +99,7 @@ export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
       );
       deps.log.warn({ outbox: row.id, action: row.action_type, err, delay }, 'egress retry');
       await markRetry(deps.pool, row, (err as Error).message, delay);
-      for (const k of keys) failed.add(k);
+      for (const k of keys) failed.set(k, delay);
     }
   }
   return sent;

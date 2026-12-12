@@ -68,10 +68,12 @@ export async function claimDue(db: Db, limit: number): Promise<OutboxRow[]> {
 }
 
 /** Unclaims an event without counting the attempt: an earlier one of its package or item just failed. */
-export async function release(db: Db, id: string): Promise<void> {
+/** Hands a held row back unsent, due with the event it waits for. */
+export async function release(db: Db, id: string, delaySeconds: number): Promise<void> {
   await db.query(
-    `UPDATE egress_outbox SET status = 'PENDING', attempts = attempts - 1, next_retry_at = now() WHERE id = $1`,
-    [id],
+    `UPDATE egress_outbox SET status = 'PENDING', attempts = attempts - 1,
+            next_retry_at = now() + make_interval(secs => $2) WHERE id = $1`,
+    [id, delaySeconds],
   );
 }
 
