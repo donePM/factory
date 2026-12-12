@@ -28,6 +28,14 @@ export async function ingestOnce(deps: WorkerDeps): Promise<void> {
       const res = await fetchSource(deps, project, source);
       if (!res) continue;
       await upsertAll(deps, project, source, res.items);
+      // Items the factory never packaged are forgotten once closed (CANCELLED by the upsert); the PR list
+      // holds only open PRs, so one missing from it was merged or closed on GitHub.
+      // shortcut: assumes at most 100 open PRs (one page), see fetchGithubPrs.
+      await deps.pool.query(
+        `DELETE FROM work_items WHERE ingest_source_id = $1 AND status = ANY($2::text[])
+            AND (status = 'CANCELLED' OR ($3 AND NOT (external_id = ANY($4::text[]))))`,
+        [source.id, OPEN_STATUSES, source.source_type === 'github_prs', res.items.map((i) => i.externalId)],
+      );
       await deps.pool.query(
         'UPDATE project_ingest_sources SET sync_cursor = $2, last_synced_at = now() WHERE id = $1',
         [source.id, res.cursor],

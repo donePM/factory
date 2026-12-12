@@ -125,12 +125,8 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     ]);
     page = [issue(3, { assignee: 'bot', state: 'closed' }), issue(6, { assignee: 'bot', state: 'closed' })];
     await ingestOnce(deps);
-    expect((await items(env.project.id)).map((i) => i.status)).toEqual([
-      'INGESTED',
-      'IGNORED_OWNERSHIP',
-      'CANCELLED',
-      'CANCELLED',
-    ]);
+    // Closed before the factory packaged them: forgotten.
+    expect((await items(env.project.id)).map((i) => i.status)).toEqual(['INGESTED', 'IGNORED_OWNERSHIP']);
 
     // Seen but not packaged yet: the control room previews it under "Up next".
     expect(
@@ -171,8 +167,10 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       updated_at: new Date(now - ageHours * HOUR).toISOString(),
     });
     const urls: string[] = [];
+    let later: unknown[] | null = null;
     const stub: typeof fetch = async (url) => {
       urls.push(String(url));
+      if (later) return Response.json(later);
       return Response.json([
         pr(10, 'dependabot/npm_and_yarn/lodash-4.17.21', 1),
         pr(11, 'dependabot/npm_and_yarn/vite-6.0.1', 2),
@@ -208,6 +206,19 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       roles: ['bundled', 'primary'],
     });
     expect((await items(env.project.id)).every((i) => i.status === 'PACKAGED')).toBe(true);
+
+    // A PR merged or closed on GitHub drops out of the open list: its never packaged item is deleted.
+    later = [pr(15, 'dependabot/npm_and_yarn/zod-3.24.0', 1)];
+    await ingestOnce(deps);
+    expect((await items(env.project.id)).at(-1)).toMatchObject({
+      external_id: '15',
+      status: 'QUEUED_FOR_BUNDLING',
+    });
+    later = [];
+    await ingestOnce(deps);
+    expect((await items(env.project.id)).map((i) => [i.external_id, i.status])).toEqual(
+      ['10', '11', '12', '14'].map((id) => [id, 'PACKAGED']),
+    );
   });
 
   it('21: closes the bundled Dependabot PRs after the batch is integrated', async () => {
