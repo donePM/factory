@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
   CoderOutputSchema,
@@ -146,13 +147,13 @@ export class ClaudeCodeRunner implements AgentRunner {
   readonly name = 'claude-code';
   readonly #bin: string;
   readonly #model: string | undefined;
-  readonly #settings: string[];
+  readonly #sandbox: Seatbelt | undefined;
 
   constructor(opts: { bin?: string; model?: string | undefined; sandbox?: Seatbelt | undefined } = {}) {
     this.#bin = opts.bin ?? 'claude';
     this.#model = opts.model;
     // On the Mac host there is no container: Claude Code's own sandbox takes its place (doc 11 §2).
-    this.#settings = opts.sandbox ? ['--settings', claudeSandboxSettings(opts.sandbox)] : [];
+    this.#sandbox = opts.sandbox;
   }
 
   runCoder(input: CoderInput, opts: RunOptions): Promise<RunResult> {
@@ -208,11 +209,14 @@ export class ClaudeCodeRunner implements AgentRunner {
   }
 
   async #invoke(args: string[], opts: RunOptions, deadline: number) {
+    const settings = this.#sandbox
+      ? ['--settings', claudeSandboxSettings(this.#sandbox, await realpath(opts.cwd))]
+      : [];
     const res = await runGroup(
       this.#bin,
       [
         ...args,
-        ...this.#settings,
+        ...settings,
         // stream-json needs --verbose with -p; the last line is the result event.
         '--output-format',
         'stream-json',

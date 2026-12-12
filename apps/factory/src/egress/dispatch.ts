@@ -80,6 +80,8 @@ export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
   for (const row of await claimDue(deps.pool, BATCH)) {
     const keys = [row.package_id, row.work_item_id].filter((k): k is string => k !== null);
     if (keys.some((k) => failed.has(k))) {
+      // A held row holds its other key too: package and work item share one order.
+      for (const k of keys) failed.add(k);
       await release(deps.pool, row.id);
       continue;
     }
