@@ -1,12 +1,16 @@
 import { existsSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   approvePackage,
   cancelPackage,
+  causeLine,
   diffPatch,
   diffStat,
   FLOW,
   findPackage,
   findProject,
+  isFailure,
   listPackages,
   listReviews,
   listTransitions,
@@ -19,6 +23,7 @@ import {
   resetPackage,
   resumeAfterFix,
   retryPackage,
+  roundGroups,
   splitPackage,
   stageOf,
 } from '@factory/app/api';
@@ -43,6 +48,7 @@ export const load: PageServerLoad = async ({ params }) => {
   return {
     pkg,
     tokenBudget: parsePolicy(project?.policy_json).budgets.max_tokens_per_package ?? null,
+    roundBudget: parsePolicy(project?.policy_json).budgets.max_implement_attempts,
     stage: { key: stage.key, kind: stage.kind },
     main: FLOW.filter((f) => f.kind === 'main').map((f) => f.key),
     // READY is held only briefly to check whether it may start.
@@ -57,23 +63,26 @@ export const load: PageServerLoad = async ({ params }) => {
     dependsOn: siblings
       .filter((d) => pkg.depends_on_package_ids.includes(d.id))
       .map((d) => ({ id: d.id, title: d.title, ...pick(stageOf(d.state)) })),
-    // Each entry is the step that just ended (from_state) and how it ended (reason_code).
-    journey: transitions.map((t) => ({
-      id: t.id,
-      stage: t.from_state ? stageOf(t.from_state).key : 'ready',
-      code: t.reason_code,
-      summary: t.summary,
-      at: t.created_at,
-      roundStart: t.to_state === 'IMPLEMENTING',
-      tokens: t.tokens_used,
-    })),
-    // Newest first, each with the stage it led to, for the history timeline.
-    history: transitions.toReversed().map((t) => ({
-      ...t,
-      stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key,
-      // A retry repeats the findings it answers; they show once, at the review that raised them.
-      findings: t.reason_code === 'HUMAN_RETRY' ? [] : findingsOf(t),
-    })),
+    // Grouped by round, newest first; each step knows which stage ended (`ended`) and which it led to (`stage`).
+    groups: roundGroups(
+      transitions.map((t) => ({
+        ...t,
+        ended: t.from_state ? stageOf(t.from_state).key : 'ready',
+        stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key,
+        failed: isFailure(t.reason_code),
+        // A retry repeats the findings it answers; they show once, at the review that raised them.
+        findings: t.reason_code === 'HUMAN_RETRY' ? [] : findingsOf(t),
+      })),
+    ),
+    cause: causeLine(
+      (pkg.escalation_context_json as { last?: { log_tail?: string } } | null)?.last?.log_tail ?? '',
+    ),
+    // Every log the runs left, newest first; agent logs open as a readable transcript.
+    logs: dataDir
+      ? (await readdir(join(dataDir, 'artifacts', `pkg-${pkg.id}`)).catch(() => []))
+          .filter((f) => f.endsWith('.log'))
+          .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+      : [],
     reviews: await listReviews(db(), pkg.id),
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree

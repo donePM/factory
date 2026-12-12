@@ -3,6 +3,7 @@ import { Button } from '@ui-sdk/svelte/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
 import { Field, FieldLabel } from '@ui-sdk/svelte/field';
 import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/svelte/radio';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/svelte/tabs';
 import { Textarea } from '@ui-sdk/svelte/textarea';
 import {
   Timeline,
@@ -23,9 +24,6 @@ let { data, form } = $props();
 const pkg = $derived(data.pkg);
 const stage = $derived(data.stage.key);
 const ended = $derived(data.stage.kind === 'end');
-const escalation = $derived(
-  pkg.escalation_context_json as { last?: { log_path?: string; log_tail?: string } } | null,
-);
 
 type Choice = 'retry' | 'merge' | 'merged' | 'reset' | 'abort';
 let choice = $state<Choice>('retry');
@@ -44,9 +42,7 @@ onMount(() => {
   return () => clearInterval(i);
 });
 
-// A step ended badly when its reason code names a failure; everything else counts as passed.
-const bad = (code: string) => /FAIL|CHANGES|EXHAUSTED|TIMEOUT|CONFLICT|NOT_FOUND|INVALID|ESCALAT/.test(code);
-const upcoming = $derived(data.main.slice(data.main.indexOf(stage) + 1));
+let tab = $state('history');
 const at = $derived(data.main.indexOf(stage) + 1);
 // Known codes get a plain sentence; others show the worker's own summary.
 const label = (code: string, summary: string | null) => {
@@ -54,10 +50,10 @@ const label = (code: string, summary: string | null) => {
   return r === t('reason.other') ? (summary ?? code) : r;
 };
 // Milestones get a large marker; problems are amber, the rest are small steps.
-const kind = (to: string, code: string) =>
+const kind = (to: string, failed: boolean) =>
   to === 'COMPLETED'
     ? 'ok'
-    : bad(code) || to === 'ESCALATED' || to === 'FAILED' || to === 'AWAITING_HUMAN_APPROVAL'
+    : failed || to === 'ESCALATED' || to === 'FAILED' || to === 'AWAITING_HUMAN_APPROVAL'
       ? 'warn'
       : to === 'IMPLEMENTING'
         ? 'round'
@@ -68,6 +64,17 @@ const day = (d: Date | string) =>
     day: 'numeric',
     month: 'long',
   });
+// Today shows the clock only, older steps their date too.
+const when = (d: Date | string) =>
+  new Date(d).toDateString() === new Date().toDateString() ? clock(d) : `${day(d)}, ${clock(d)}`;
+const sum = (steps: { tokens_used: number | null }[]) => steps.reduce((n, s) => n + (s.tokens_used ?? 0), 0);
+// One mark per stage a round went through, in order; bad if any of its steps failed.
+const marks = (steps: { ended: string; failed: boolean }[]) => {
+  const m = new Map<string, boolean>();
+  for (const s of steps)
+    if (s.ended !== 'ready') m.set(s.ended, (m.get(s.ended) ?? false) || s.failed || s.ended === 'escalated');
+  return [...m].map(([stage, bad]) => ({ stage, bad }));
+};
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 const num = (n: number) => n.toLocaleString(i18n.lang === 'de' ? 'de-DE' : 'en-GB');
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
@@ -93,6 +100,13 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
           : 'run';
 </script>
 
+{#snippet meter(name: string, value: number, max: number, text: string)}
+  <div class="meter">
+    <span>{name}</span><span class:over={value >= max}>{text}</span>
+    <span class="meter-track"><span class:over={value >= max} style:width="{Math.min(100, (value / max) * 100)}%"></span></span>
+  </div>
+{/snippet}
+
 {#snippet findingList(list: typeof data.findings)}
   <ol class="findings">
     {#each list as f, i (i)}
@@ -106,28 +120,44 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
 {/snippet}
 
 <Crumbs trail={[{ label: pkg.title }]} />
-<h1>
-  {pkg.title}
-  {#if data.stage.kind === 'human'}<span class="pill amber">{t('pkg.decide')}</span>
-  {:else}<span class="pill">{t(`stage.${stage}` as Key)}</span>{/if}
+<header class="head">
+  <div class="headline">
+    <h1>{pkg.title}</h1>
+    <p class="chips">
+      {#if data.stage.kind === 'human'}<span class="pill amber">{t('pkg.decide')}</span>
+      {:else}<span class="pill">{t(`stage.${stage}` as Key)}</span>{/if}
+      {#if data.round}<span class="pill">{t('pkg.roundOf', { n: data.round, max: data.roundBudget })}</span>{/if}
+      <span class="pill">{t('pkg.tokens', { n: num(pkg.tokens_used) })} · ${pkg.cost_usd.toFixed(2)}</span>
+    </p>
+  </div>
   {#if at > 0}
     <span class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax={data.main.length} aria-valuenow={at} aria-label={t('active.step', { i: at, n: data.main.length, label: t(`stage.${stage}` as Key) })}>
       {#each data.main as _, i (i)}<span class:done={i < at - 1} class:now={i === at - 1} class:still={!data.active}></span>{/each}
     </span>
   {/if}
-</h1>
+</header>
 
 {#if form?.error}<p role="alert" class="error">{form.error}</p>{/if}
 {#if done}<p role="status" class="ok">{t(`pkg.ok.${done}` as Key)}</p>{/if}
 
+{#if stage === 'escalated'}
+  <section class="situation" aria-label={t('pkg.now')}>
+    <div>
+      <small>{t('pkg.what')}</small>
+      <p>{reason(stage, data.why)}</p>
+    </div>
+    {#if data.cause}
+      <div>
+        <small>{t('pkg.causeTitle')}</small>
+        <code>{data.cause}</code>
+      </div>
+    {/if}
+  </section>
+{/if}
+
 <div class="cols">
   <div>
     {#if stage === 'escalated'}
-      <section class="card amber">
-        <h2>{t('pkg.what')}</h2>
-        <p>{reason(stage, data.why)}</p>
-      </section>
-
       <section class="card">
         <h2>{t('pkg.todo')}</h2>
         <RadioGroup class="options" aria-label={t('pkg.todo')} bind:value={choice}>
@@ -239,63 +269,83 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
       </section>
     {/if}
 
-    <section class="card">
-      <h2>{t('hist.title')} <small>{t('hist.count', { n: data.history.length })}</small></h2>
-      <Timeline class="history" aria-label={t('hist.title')}>
-        {#each data.history as h, i (h.id)}
-          {@const k = kind(h.to_state, h.reason_code)}
-          {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string; log_paths?: string[] } | null}
-          <TimelineItem value={h.id} status="complete" class={k}>
-            {#if i === 0 || day(h.created_at) !== day(data.history[i - 1].created_at)}<p class="day">{day(h.created_at)}</p>{/if}
-            <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>
-            {#if i < data.history.length - 1}<TimelineConnector class="line" />{/if}
-            <div class="body">
-              <TimelineTitle class="title">{t(`stage.${h.stage}` as Key)}</TimelineTitle>
-              <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{clock(h.created_at)} · {h.actor}</TimelineTime>
-              <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
-              {#if h.findings.length}{@render findingList(h.findings)}{/if}
-              {#each [p?.log_path, ...(p?.log_paths ?? [])].filter((l) => !!l) as l (l)}
-                <a class="logref" href={view(l as string)}>{t('pkg.log')}: {(l as string).split('/').at(-1)}</a>
-              {/each}
-              {#if p?.log_tail || p?.notes}
-                <details class="cause">
-                  <summary>{p.log_tail ? t('pkg.cause') : t('pkg.notes')}</summary>
-                  {#if p.notes}<p class="notes">{p.notes}</p>{/if}
-                  {#if p.log_tail}<pre>{p.log_tail}</pre>{/if}
-                </details>
-              {/if}
-              <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
-            </div>
-          </TimelineItem>
-        {/each}
-      </Timeline>
-    </section>
+    <Tabs bind:value={tab}>
+      <TabsList class="tabs">
+        <TabsTab value="history">{t('hist.title')} <small>{t('pkg.rounds', { n: data.groups[0]?.to ?? 0 })}</small></TabsTab>
+        <TabsTab value="code">{t('pkg.patch')} {#if data.diff}<small>{t('pkg.files', { n: data.diff.files.length })} · +{data.diff.files.reduce((n, f) => n + f.added, 0)} −{data.diff.files.reduce((n, f) => n + f.deleted, 0)}</small>{/if}</TabsTab>
+        <TabsTab value="logs">{t('pkg.logs')} <small>{data.logs.length}</small></TabsTab>
+        <TabsTab value="task">{t('pkg.task')}</TabsTab>
+        <TabsTab value="tech">{t('pkg.tech')}</TabsTab>
+      </TabsList>
 
-    <Collapsible>
-      <CollapsibleTrigger>{t('pkg.diff')}{#if data.diff} · {t('pkg.files', { n: data.diff.files.length })}{/if}</CollapsibleTrigger>
-      <CollapsiblePanel>
-        {#if data.diff}
-          <table>
-            <tbody>
-              {#each data.diff.files as f (f.path)}
-                <tr><td><code>{f.path}</code></td><td>+{f.added}</td><td>−{f.deleted}</td></tr>
+      <TabsPanel value="history" class="panel">
+        {#each data.groups as g, gi (g.from)}
+          <details class="card round" class:bad={!!g.failure} open={gi === 0}>
+            <summary>
+              <strong>{g.from === 0 ? t('pkg.start') : g.from === g.to ? t('pkg.round', { n: g.from }) : t('pkg.roundSpan', { a: g.from, b: g.to })}</strong>
+              <span class="marks">
+                {#each marks(g.steps) as m (m.stage)}<span class="mark" class:bad={m.bad}>{t(`stage.${m.stage}` as Key)} {m.bad ? '✕' : '✓'}</span>{/each}
+              </span>
+              {#if g.to > g.from && g.failure}<span class="muted small">{t('pkg.sameFailure', { n: g.to - g.from + 1 })}</span>{/if}
+              <span class="when">{when(g.steps.at(-1)?.created_at ?? pkg.created_at)}{#if sum(g.steps)} · {t('pkg.tokens', { n: num(sum(g.steps)) })}{/if}</span>
+            </summary>
+            <Timeline class="history" aria-label={t('hist.title')}>
+              {#each g.steps.toReversed() as h, i (h.id)}
+                {@const k = kind(h.to_state, h.failed)}
+                {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string; log_paths?: string[] } | null}
+                <TimelineItem value={h.id} status="complete" class={k}>
+                  <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>
+                  {#if i < g.steps.length - 1}<TimelineConnector class="line" />{/if}
+                  <div class="body">
+                    <TimelineTitle class="title">{t(`stage.${h.stage}` as Key)}</TimelineTitle>
+                    <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{when(h.created_at)} · {h.actor}{#if h.tokens_used} · {t('pkg.tokens', { n: num(h.tokens_used) })}{/if}</TimelineTime>
+                    <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
+                    {#if h.findings.length}{@render findingList(h.findings)}{/if}
+                    {#if p?.notes}
+                      <details class="cause">
+                        <summary>{t('pkg.notes')}</summary>
+                        <p class="notes">{p.notes}</p>
+                      </details>
+                    {/if}
+                    {#if p?.log_tail}<pre class="tail">{p.log_tail}</pre>{/if}
+                    {#each [p?.log_path, ...(p?.log_paths ?? [])].filter((l) => !!l) as l (l)}
+                      <a class="logref" href={view(l as string)}>{t('pkg.log')}: {(l as string).split('/').at(-1)}</a>
+                    {/each}
+                    <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
+                  </div>
+                </TimelineItem>
               {/each}
-            </tbody>
-            <tfoot><tr><td>{t('pkg.files', { n: data.diff.files.length })}</td><td colspan="2">{t('pkg.lines', { n: data.diff.lines })}</td></tr></tfoot>
-          </table>
-          {#if data.patch}
-            <h3>{t('pkg.patch')}</h3>
-            <pre class="patch">{#each data.patch.split('\n') as line, i (i)}<span class={line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') ? 'file' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''}>{line || ' '}</span>{/each}</pre>
-          {/if}
+            </Timeline>
+          </details>
+        {/each}
+      </TabsPanel>
+
+      <TabsPanel value="code" class="panel">
+        {#if data.patch}
+          <pre class="patch">{#each data.patch.split('\n') as line, i (i)}<span class={line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') ? 'file' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''}>{line || ' '}</span>{/each}</pre>
         {:else}
           <p class="muted">{t('pkg.noWorktree')}</p>
         {/if}
-      </CollapsiblePanel>
-    </Collapsible>
+      </TabsPanel>
 
-    <Collapsible>
-      <CollapsibleTrigger>{t('pkg.tech')}</CollapsibleTrigger>
-      <CollapsiblePanel>
+      <TabsPanel value="logs" class="panel">
+        {#if data.logs.length}
+          <ul class="logs">
+            {#each data.logs as f (f)}<li><a href="/log/pkg-{pkg.id}/{f}">{f}</a></li>{/each}
+          </ul>
+        {:else}
+          <p class="muted">{t('pkg.noLogs')}</p>
+        {/if}
+      </TabsPanel>
+
+      <TabsPanel value="task" class="panel">
+        {#if pkg.slice_brief_markdown}<h3>{t('pkg.brief')}</h3><pre class="text">{pkg.slice_brief_markdown}</pre>{/if}
+        {#if pkg.execution_plan_markdown}<h3>{t('pkg.plan')}</h3><pre class="text">{pkg.execution_plan_markdown}</pre>{/if}
+        {#if pkg.scope_hints_json.length}<h3>{t('pkg.scope')}</h3><ul>{#each pkg.scope_hints_json as s (s)}<li><code>{s}</code></li>{/each}</ul>{/if}
+        {#if !pkg.slice_brief_markdown && !pkg.execution_plan_markdown && !pkg.scope_hints_json.length}<p class="muted">{t('pkg.noTask')}</p>{/if}
+      </TabsPanel>
+
+      <TabsPanel value="tech" class="panel">
         <p class="small">
           <code>{pkg.id}</code> · <span class="state {pkg.state}">{pkg.state}</span> · Branch <code>{pkg.branch_name ?? '–'}</code> → <code>{pkg.target_branch}</code>
           {#if pkg.pr_url?.startsWith('https://')} · <a href={pkg.pr_url} rel="noopener noreferrer">PR #{pkg.pr_number}</a>{/if}
@@ -335,11 +385,6 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
           {/if}
         {/if}
 
-        {#if escalation?.last?.log_tail}
-          {#if escalation.last.log_path}<p><a href={artifact(escalation.last.log_path)}>{t('pkg.log')}</a></p>{/if}
-          <pre>{escalation.last.log_tail}</pre>
-        {/if}
-
         {#if data.reviews.length}
           <h3>{t('pkg.reviews')}</h3>
           <table>
@@ -350,7 +395,7 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
                   <td>{r.review_round}</td>
                   <td>
                     {reviewer(r.reviewer_type)}
-                    {#if a?.log_path} · <a href={artifact(a.log_path)}>Log</a>{/if}
+                    {#if a?.log_path} · <a href={view(a.log_path)}>Log</a>{/if}
                     {#if a?.a11y_path} · <a href={artifact(a.a11y_path)}>a11y</a>{/if}
                   </td>
                   <td>{r.status}</td>
@@ -360,9 +405,8 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
             </tbody>
           </table>
         {/if}
-
-      </CollapsiblePanel>
-    </Collapsible>
+      </TabsPanel>
+    </Tabs>
   </div>
 
   <aside>
@@ -381,35 +425,69 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
       </section>
     {/if}
     <section class="card">
-      <h2>{t('pkg.journey')}</h2>
-      <ol class="journey">
-        {#each data.journey as j, i (j.id)}
-          {#if j.roundStart}<li class="round">{t('pkg.round', { n: data.journey.slice(0, i + 1).filter((x) => x.roundStart).length })}</li>{/if}
-          <li class:bad={bad(j.code)}>
-            <strong>{t(`stage.${j.stage}` as Key)}</strong>
-            <small>{label(j.code, j.summary)}{#if j.tokens} · {t('pkg.tokens', { n: num(j.tokens) })}{/if}</small>
-            <time datetime={new Date(j.at).toISOString()}>{ago(j.at)}</time>
-          </li>
-        {/each}
-        {#if data.stage.kind === 'human'}
-          <li class="now amber"><strong>{t('pkg.waitsForYou')}</strong></li>
-        {:else if !ended}
-          <li class="now"><strong>{t('pkg.now')}: {t(`stage.${stage}` as Key)}</strong></li>
-        {/if}
-        {#if !ended}
-          {#each upcoming as u (u)}<li class="later">{t(`stage.${u}` as Key)}</li>{/each}
-        {/if}
-      </ol>
-      <p class="muted small">
-        {t('pkg.usage', { tokens: num(pkg.tokens_used), cost: pkg.cost_usd.toFixed(2) })}
-        {#if data.tokenBudget}{t('pkg.budget', { n: num(data.tokenBudget) })}{/if}
-      </p>
+      <h2>{t('pkg.facts')}</h2>
+      <dl class="facts">
+        <dt>Branch</dt><dd><code>{pkg.branch_name ?? '–'}</code></dd>
+        {#if pkg.pr_url?.startsWith('https://')}<dt>PR</dt><dd><a href={pkg.pr_url} rel="noopener noreferrer">#{pkg.pr_number}</a></dd>{/if}
+        {#if pkg.lease_owner}<dt>Worker</dt><dd>{pkg.lease_owner}</dd>{/if}
+        <dt>{t('pkg.since')}</dt><dd>{ago(pkg.created_at)}</dd>
+      </dl>
     </section>
+    <section class="card">
+      <h2>{t('pkg.budgets')}</h2>
+      {@render meter(t('pkg.roundsLabel'), data.round, data.roundBudget, `${data.round} / ${data.roundBudget}`)}
+      {#if data.tokenBudget}
+        {@render meter(t('pkg.tokensLabel'), pkg.tokens_used, data.tokenBudget, `${num(pkg.tokens_used)} / ${num(data.tokenBudget)}`)}
+      {/if}
+      <p class="muted small">{t('pkg.usage', { tokens: num(pkg.tokens_used), cost: pkg.cost_usd.toFixed(2) })}</p>
+    </section>
+    {#if data.diff?.files.length}
+      <section class="card">
+        <h2>{t('pkg.diff')}</h2>
+        <ul class="files">
+          {#each data.diff.files as f (f.path)}<li><code>{f.path}</code><span><span class="add">+{f.added}</span> <span class="del">−{f.deleted}</span></span></li>{/each}
+        </ul>
+      </section>
+    {/if}
   </aside>
 </div>
 
 <style>
-  h1 { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+  .head { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 1rem; }
+  .head h1 { margin: 0 0 0.4rem; }
+  .chips { display: flex; gap: 0.4rem; flex-wrap: wrap; margin: 0; }
+  .situation { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1rem; padding: 0.9rem 1.2rem; margin-bottom: 1rem; border-radius: 0.8rem; border: 1px solid var(--amber-line); background: var(--amber-bg); color: var(--amber-text); }
+  @media (max-width: 700px) { .situation { grid-template-columns: 1fr; } }
+  .situation small { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .situation p { margin: 0.2rem 0 0; }
+  .situation code { display: block; margin-top: 0.2rem; font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :global(.tabs) { display: flex; gap: 0.2rem; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+  :global(.tabs [data-slot='tabs-tab']), :global(.tabs [role='tab']) { padding: 0.5rem 0.8rem; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+  :global(.tabs [aria-selected='true']) { color: inherit; border-bottom-color: var(--blue); font-weight: 600; }
+  :global(.tabs small) { color: var(--faint); font-weight: 400; margin-left: 0.2rem; }
+  .round { padding: 0; }
+  .round > summary { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; padding: 0.8rem 1.2rem; cursor: pointer; }
+  .round[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 0.8rem; }
+  .round > :global(.history) { padding: 0 1.2rem; }
+  .marks { display: flex; gap: 0.3rem; flex-wrap: wrap; }
+  .mark { font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 99rem; color: var(--green-text); background: var(--green-bg); }
+  .mark.bad { color: var(--amber-text); background: var(--amber-bg); }
+  .when { margin-left: auto; font-size: 0.8rem; color: var(--faint); }
+  .logs { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; font-family: var(--mono, monospace); font-size: 0.85rem; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+  .facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.3rem 0.8rem; margin: 0; font-size: 0.85rem; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .meter { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem; margin-bottom: 0.7rem; font-size: 0.85rem; }
+  .meter-track { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; }
+  .meter-track span { display: block; height: 100%; background: var(--blue); }
+  .meter .over { color: var(--amber); }
+  .meter-track span.over { background: var(--amber); }
+  .files { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.8rem; }
+  .files li { display: flex; justify-content: space-between; gap: 0.5rem; }
+  .files code { overflow-wrap: anywhere; }
+  .files .add { color: var(--green); }
+  .files .del { color: var(--red); }
   .bar-track { display: flex; gap: 4px; margin-left: auto; width: 14rem; }
   .bar-track span { flex: 1; height: 6px; border-radius: 3px; background: var(--line2); }
   .bar-track span.done { background: var(--blue); }
@@ -454,19 +532,6 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .findings small { color: var(--faint); }
   .activity { margin: 0.6rem 0 0; padding-left: 1.2rem; font-size: 0.85rem; color: var(--muted); }
   .activity li.latest { color: var(--blue); font-weight: 600; }
-  .journey { list-style: none; margin: 0; padding: 0 0 0 1rem; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 0.7rem; }
-  .journey li { position: relative; display: flex; flex-direction: column; font-size: 0.9rem; }
-  .journey li::before { content: ''; position: absolute; left: -1.38rem; top: 0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--green); }
-  .journey li.bad::before { background: var(--red); }
-  .journey li.now::before { background: var(--blue); }
-  .journey li.now.amber::before { background: var(--amber); }
-  .journey li.now.amber { color: var(--amber); }
-  .journey li.later { color: var(--faint); }
-  .journey li.later::before { background: var(--line); }
-  .journey li.round { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--blue); }
-  .journey li.round::before { display: none; }
-  .journey small { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .journey time { font-size: 0.75rem; color: var(--faint); }
   .card :global(.history) { display: flex; flex-direction: column; }
   .day { grid-column: 1 / -1; margin: 0.2rem 0 0.7rem 2.75rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
   .card :global(.history [data-slot='timeline-item']) { position: relative; display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: 0.75rem; padding-bottom: 1.1rem; border-radius: 8px; }
@@ -492,6 +557,6 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .patch .file { font-weight: 600; }
   .cause summary { cursor: pointer; font-size: 0.85rem; color: var(--blue); }
   .cause .notes { white-space: pre-wrap; font-size: 0.85rem; }
-  .cause pre { font-size: 0.75rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tail { flex-basis: 100%; font-size: 0.75rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .logref { display: block; font-size: 0.85rem; }
 </style>
