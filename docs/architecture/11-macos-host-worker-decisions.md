@@ -30,7 +30,9 @@ nur mit den Command Line Tools (CLT), ohne Xcode.
    `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`, `~/.netrc`, `~/.docker`, `~/Library/Keychains`, den
    Checkout der Factory (`.env`) und den App-Key. Es sperrt `file-read-data`, nicht `file-read*`,
    sonst scheitert `getcwd` an den Elternordnern. Ein Profil, das ganz `$HOME` sperrt und nur den
-   Worktree freigibt, bricht SwiftPM. Ausgehendes Netz ist gesperrt; nur der Schritt `setup`
+   Worktree freigibt, bricht SwiftPM. Im Datenordner (`FACTORY_DATA_DIR`) lesen die Commands nur
+   den eigenen Worktree, das Bare-Repo ihres Projekts und die Namen in den Elternordnern des
+   Worktrees; fremde Worktrees, Repos und Logs bleiben zu. Für den Coder gilt das noch nicht. Ausgehendes Netz ist gesperrt; nur der Schritt `setup`
    (Abhängigkeiten auflösen) darf ins Netz. Der Coder bekommt dieselbe Sperrliste per `--settings`
    (`sandbox.filesystem.denyRead` und `permissions.deny`, die auch in `bypassPermissions` gelten).
 8. **Keine Sandbox in der Sandbox.** macOS erlaubt keine zweite Seatbelt-Sandbox innerhalb einer

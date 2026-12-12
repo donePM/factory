@@ -88,6 +88,37 @@ describe('seatbelt', () => {
       }
     });
 
+    it('keeps the data dir closed except the own worktree and its repo', async () => {
+      const data = join(dir, 'data');
+      const own = join(data, 'worktrees', 'p', 'pkg-a');
+      const sh = (cmd: string, cwd: string) =>
+        runGroup('/bin/sh', ['-c', cmd], { cwd, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 10_000 });
+      await mkdir(join(data, 'worktrees', 'p', 'pkg-b'), { recursive: true });
+      await writeFile(join(data, 'worktrees', 'p', 'pkg-b', 'f'), 'other package');
+      await mkdir(join(data, 'repos', 'q.git'), { recursive: true });
+      await writeFile(join(data, 'repos', 'q.git', 'HEAD'), 'other project');
+      await mkdir(join(data, 'artifacts'));
+      await writeFile(join(data, 'artifacts', 'log'), 'log');
+      await sh('git init -q --bare repos/p.git', data);
+      const tree = (await sh('git -C repos/p.git mktree < /dev/null', data)).stdout.trim();
+      const commit = (
+        await sh(`git -C repos/p.git -c user.name=t -c user.email=t@t commit-tree -m x ${tree}`, data)
+      ).stdout.trim();
+      await sh(`git -C repos/p.git worktree add -q ${own} ${commit}`, data);
+      const profile = seatbeltProfile({ home: dir, denyRead: [], dataDir: data }, own, true);
+      const box = (cmd: string) =>
+        runGroup('sandbox-exec', ['-p', profile, '/bin/sh', '-c', cmd], {
+          cwd: own,
+          env: { PATH: '/usr/bin:/bin' },
+          timeoutMs: 10_000,
+        });
+      expect((await box('git status --porcelain && git log -1 --format=%s')).stdout).toBe('x');
+      expect((await box('ls .. && /usr/bin/python3 -c "import os; os.getcwd()"')).exitCode).toBe(0);
+      expect((await box('cat ../pkg-b/f')).exitCode).not.toBe(0);
+      expect((await box(`cat ${data}/repos/q.git/HEAD`)).exitCode).not.toBe(0);
+      expect((await box(`cat ${data}/artifacts/log`)).exitCode).not.toBe(0);
+    });
+
     it('blocks the Docker socket behind its link, even with network on', async () => {
       const real = join(dir, 'd.sock');
       const server = createServer((c) => c.destroy());

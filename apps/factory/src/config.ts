@@ -107,12 +107,12 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     executionTargets: e.WORKER_EXECUTION_TARGETS,
     sandbox:
       e.WORKER_SANDBOX === 'seatbelt'
-        ? seatbelt(e.HOME ?? homedir(), e.GITHUB_APP_PRIVATE_KEY_PATH)
+        ? seatbelt(e.HOME ?? homedir(), e.GITHUB_APP_PRIVATE_KEY_PATH, e.FACTORY_DATA_DIR)
         : undefined,
   };
 }
 
-function seatbelt(home: string, keyPath: string | undefined): Seatbelt {
+function seatbelt(home: string, keyPath: string | undefined, dataDir: string): Seatbelt {
   const secrets = [
     ...['.ssh', '.aws', '.gnupg', '.config', '.netrc', '.docker', 'Library/Keychains', '.kube'],
     ...[
@@ -128,6 +128,7 @@ function seatbelt(home: string, keyPath: string | undefined): Seatbelt {
   return {
     home,
     denyRead: [...secrets.map((s) => `${home}/${s}`), FACTORY_ROOT, ...(keyPath ? [keyPath] : [])],
+    dataDir,
   };
 }
 

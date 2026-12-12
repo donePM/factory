@@ -1,7 +1,21 @@
 import { realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 /** Host sandbox of the macOS worker (doc 11 §2): resolved absolute paths only. */
-export type Seatbelt = { home: string; denyRead: string[] };
+export type Seatbelt = { home: string; denyRead: string[]; dataDir?: string };
+
+// The data dir holds every project's repo, worktrees and logs: a command reads only its own worktree and
+// the bare repo git needs for it (layout of worker/paths.ts: worktrees/<slug>/pkg-x, repos/<slug>.git).
+const dataDirRules = (dataDir: string, worktree: string) => {
+  const own = [worktree, join(dataDir, 'repos', `${basename(dirname(worktree))}.git`)];
+  // Listing the worktree's parents (names only) keeps getcwd working for the build tools.
+  const parents: string[] = [];
+  for (let d = dirname(worktree); d.startsWith(dataDir); d = dirname(d)) parents.push(d);
+  return [
+    `(deny file-read-data (subpath ${q(dataDir)}))`,
+    `(allow file-read-data ${subpaths(own)} ${parents.map((d) => `(literal ${q(d)})`).join(' ')})`,
+  ];
+};
 
 // Toolchain caches outside the worktree that SwiftPM, clang and npm write to.
 const caches = (home: string) => [
@@ -65,6 +79,7 @@ export function seatbeltProfile(box: Seatbelt, worktree: string, network: boolea
     '(deny file-write* (subpath "/"))',
     `(allow file-write* ${subpaths([worktree, ...scratch, '/dev', ...caches(box.home)])})`,
     // file-read-data, not file-read*: path metadata must stay visible, or getcwd breaks.
+    ...(box.dataDir ? dataDirRules(resolved(box.dataDir), worktree) : []),
     box.denyRead.length ? `(deny file-read-data ${subpaths(box.denyRead)})` : '',
     // With the network on (setup), local services stay closed: Postgres, the UI, other dev servers.
     network ? '(deny network-outbound (remote ip "localhost:*"))' : '(deny network-outbound (remote ip))',
