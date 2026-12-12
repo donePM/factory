@@ -62,6 +62,7 @@ const PrSchema = z.object({
   state: z.string(),
   merged: z.boolean().optional(),
   merged_at: z.string().nullable().optional(),
+  head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }).optional(),
 });
 export type Pr = z.infer<typeof PrSchema>;
 

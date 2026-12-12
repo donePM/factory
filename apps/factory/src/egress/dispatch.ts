@@ -29,6 +29,13 @@ const GITHUB: Record<string, Handler> = {
     const pr = await gh.getPr(p.repo, p.pr_number);
     if (!pr.merged) throw new Error(`PR #${p.pr_number} is not merged yet`);
     await gh.comment(p.repo, p.pr_number, `Merged by the donePM factory as ${p.sha.slice(0, 12)}.`);
+    // Only the factory's own branch in the same repo: an author's branch stays theirs.
+    const ref = pr.head?.ref;
+    if (ref?.startsWith('factory/') && pr.head?.repo?.full_name === p.repo) {
+      await gh.call('DELETE', `/repos/${p.repo}/git/refs/heads/${ref}`).catch((err: unknown) => {
+        if (!(err instanceof HttpError && (err.status === 404 || err.status === 422))) throw err;
+      });
+    }
   },
   /** shortcut: a retry after the close may comment twice, until events track their sub-steps. */
   async CLOSE_PR(gh, row) {

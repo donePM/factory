@@ -595,7 +595,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(deps.runner.reviewerCalls).toHaveLength(2);
   });
 
-  it('16: opens the PR through the outbox with rate-limit backoff, holds the PR limit, reports the merge', async () => {
+  it('16: opens the PR through the outbox with rate-limit backoff, holds the PR limit, reports the merge, deletes the branch', async () => {
     // GitHub App mode: the token comes per repo from a function (installation token).
     const appToken = async (repo: string) => `inst-${repo}`;
     env = await setupProject(pool, { policy: { pr_and_integration: { max_open_factory_prs: 1 } } });
@@ -619,8 +619,17 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
         return Response.json(pr(5 + posts, { state: 'open' }), { status: 201 });
       }
       if (req.includes('/check-runs')) return Response.json(GREEN);
-      if (req === 'GET /repos/o/r/pulls/7') return Response.json(pr(7, { state: 'closed', merged: true }));
+      if (req === 'GET /repos/o/r/pulls/7')
+        return Response.json(
+          pr(7, {
+            state: 'closed',
+            merged: true,
+            head: { ref: 'factory/pkg-7', repo: { full_name: 'o/r' } },
+          }),
+        );
       if (req === 'POST /repos/o/r/issues/7/comments') return Response.json({}, { status: 201 });
+      if (req === 'DELETE /repos/o/r/git/refs/heads/factory/pkg-7')
+        return new Response(null, { status: 204 });
       return new Response('unexpected', { status: 404 });
     };
     const deps = {
@@ -687,6 +696,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await outbox(first.id, 'MERGE_PR'))?.status).toBe('SENT');
     expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
     expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
+    expect(calls.map((c) => c.req)).toContain('DELETE /repos/o/r/git/refs/heads/factory/pkg-7');
     expect(calls.every((c) => c.auth === 'Bearer inst-o/r')).toBe(true);
   });
 
