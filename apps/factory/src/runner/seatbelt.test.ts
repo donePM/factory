@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,7 +14,8 @@ describe('seatbelt', () => {
     expect(p).toContain('(deny file-read-data (subpath "/Users/u/.ssh") (subpath "/Users/u/fac\\"tory"))');
     expect(p).toContain('(allow file-write* (subpath "/Users/u/data/wt")');
     expect(p).toContain('(deny network-outbound (remote ip))');
-    expect(seatbeltProfile(box, '/w', true)).not.toContain('network');
+    expect(seatbeltProfile(box, '/w', true)).not.toContain('(remote ip)');
+    expect(seatbeltProfile(box, '/w', true)).toContain('(path-literal "/Users/u/.orbstack/run/docker.sock")');
   });
 
   it('gives Claude Code the same read denials in its sandbox and its Read tool', () => {
@@ -50,6 +52,28 @@ describe('seatbelt', () => {
       expect((await sh('cat ../secret/key')).exitCode).not.toBe(0);
       expect((await sh('echo x > ok && pwd')).exitCode).toBe(0);
       expect(await readFile(join(dir, 'wt', 'ok'), 'utf8')).toBe('x\n');
+    });
+
+    it('blocks the Docker socket behind its link, even with network on', async () => {
+      const real = join(dir, 'd.sock');
+      const server = createServer((c) => c.destroy());
+      await new Promise<void>((r) => server.listen(real, r));
+      await mkdir(join(dir, '.docker', 'run'), { recursive: true });
+      await symlink(real, join(dir, '.docker', 'run', 'docker.sock'));
+      const curl = `curl -s --max-time 5 --unix-socket ${real} http://x/`;
+      const run = (args: string[]) =>
+        runGroup(args[0] as string, args.slice(1), {
+          cwd: dir,
+          env: { PATH: '/usr/bin:/bin' },
+          timeoutMs: 10_000,
+        });
+      try {
+        expect((await run(['/bin/sh', '-c', curl])).exitCode).not.toBe(7);
+        const profile = seatbeltProfile({ home: dir, denyRead: [] }, join(dir, 'wt'), true);
+        expect((await run(['sandbox-exec', '-p', profile, '/bin/sh', '-c', curl])).exitCode).toBe(7);
+      } finally {
+        server.close();
+      }
     });
   });
 });

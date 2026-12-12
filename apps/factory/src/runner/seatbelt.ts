@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+
 /** Host sandbox of the macOS worker (doc 11 §2): resolved absolute paths only. */
 export type Seatbelt = { home: string; denyRead: string[] };
 
@@ -12,6 +14,27 @@ const caches = (home: string) => [
 
 // Temp dirs: Foundation's atomic writes (the Swift build service) go through /private/var/folders.
 const scratch = ['/private/tmp', '/private/var/folders'];
+
+// Seatbelt matches the socket's resolved path: /var/run/docker.sock links to Docker Desktop or OrbStack.
+const dockerSockets = (home: string) => {
+  const host = process.env.DOCKER_HOST?.startsWith('unix://') ? [process.env.DOCKER_HOST.slice(7)] : [];
+  const paths = [
+    ...host,
+    '/var/run/docker.sock',
+    `${home}/.docker/run/docker.sock`,
+    `${home}/.orbstack/run/docker.sock`,
+    `${home}/.colima/default/docker.sock`,
+    `${home}/.rd/docker.sock`,
+  ];
+  return [...new Set(paths.flatMap((p) => [p, resolved(p)]))];
+};
+const resolved = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
 
 const q = (p: string) => `"${p.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 const subpaths = (ps: string[]) => ps.map((p) => `(subpath ${q(p)})`).join(' ');
@@ -30,6 +53,10 @@ export function seatbeltProfile(box: Seatbelt, worktree: string, network: boolea
     // file-read-data, not file-read*: path metadata must stay visible, or getcwd breaks.
     box.denyRead.length ? `(deny file-read-data ${subpaths(box.denyRead)})` : '',
     network ? '' : '(deny network-outbound (remote ip))',
+    // The Docker socket is a way out of any sandbox (`docker run -v /:/h`); reading it is not, connecting is.
+    `(deny network-outbound ${dockerSockets(box.home)
+      .map((p) => `(remote unix-socket (path-literal ${q(p)}))`)
+      .join(' ')})`,
   ].join('\n');
 }
 
@@ -42,6 +69,9 @@ export function claudeSandboxSettings(box: Seatbelt): string {
       allowUnsandboxedCommands: false,
       filesystem: { denyRead: box.denyRead, allowWrite: [...scratch, ...caches(box.home)] },
     },
-    permissions: { deny: box.denyRead.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]) },
+    // `/**` matches below a path only: a secret file (the app key) needs its own rule.
+    permissions: {
+      deny: box.denyRead.flatMap((p) => ['Read', 'Edit'].flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`])),
+    },
   });
 }

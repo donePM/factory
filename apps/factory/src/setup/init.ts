@@ -8,6 +8,7 @@ import { HumanActionError } from '../db/packages.ts';
 import { findProject, insertProject } from '../db/projects.ts';
 import { createManualItem } from '../db/work-items.ts';
 import { git } from '../git/exec.ts';
+import { sandboxEnv } from '../runner/env.ts';
 import { prdItems } from './prd.ts';
 import { CLT, SDK, SWIFT_GITIGNORE, swiftCommands, swiftPolicy, swiftSkeleton } from './swift.ts';
 
@@ -113,7 +114,14 @@ export async function initProject(pool: pg.Pool, dir: string, { ask, log }: Init
     if (add.length)
       await appendFile(ignore, `${have.length && have.at(-1) !== '' ? '\n' : ''}${add.join('\n')}\n`);
     if (yes(await ask('verify', 'Grundgerüst jetzt testen (scripts/test.sh, etwa 1 Minute)?', 'j'))) {
-      const res = await execa(join(dir, 'scripts', 'test.sh'), [], { cwd: dir, reject: false, all: true });
+      // An existing test.sh is the repo's code, not ours: no secrets from .env for it.
+      const res = await execa(join(dir, 'scripts', 'test.sh'), [], {
+        cwd: dir,
+        reject: false,
+        all: true,
+        env: sandboxEnv({ agentAuth: false }),
+        extendEnv: false,
+      });
       log(res.all ?? '');
       if (res.exitCode !== 0) throw new HumanActionError('scripts/test.sh failed, see above');
     }
