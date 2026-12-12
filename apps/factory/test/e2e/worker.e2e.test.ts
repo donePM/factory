@@ -78,7 +78,8 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     ]);
     expect(deps.runner.reviewerCalls.map((c) => c.kind)).toEqual(['CODE_ARCH']);
     expect(await env.remote.show('main', 'src/new.txt')).toBe('hello');
-    expect(await env.remote.head(done?.branch_name as string)).toBe(await env.remote.head('main'));
+    // Merged without a PR: the factory deletes its branch itself.
+    expect(await env.remote.head(done?.branch_name as string)).toBeNull();
     expect(existsSync(done?.worktree_path as string)).toBe(false);
   });
 
