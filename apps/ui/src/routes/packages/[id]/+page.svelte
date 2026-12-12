@@ -492,6 +492,6 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .patch .file { font-weight: 600; }
   .cause summary { cursor: pointer; font-size: 0.85rem; color: var(--blue); }
   .cause .notes { white-space: pre-wrap; font-size: 0.85rem; }
-  .cause pre { font-size: 0.75rem; max-height: 16rem; overflow: auto; }
+  .cause pre { font-size: 0.75rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .logref { display: block; font-size: 0.85rem; }
 </style>
