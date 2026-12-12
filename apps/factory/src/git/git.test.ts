@@ -8,6 +8,7 @@ import { ffPush, filesWithConflictMarkers, pushBranch, rebaseOnto, restartOnTarg
 import {
   changedFiles,
   commitAll,
+  diffPatch,
   diffStat,
   ensureWorktree,
   removeWorktree,
@@ -88,6 +89,7 @@ describe('git layer', () => {
       ],
       lines: 1,
     });
+    expect(await diffPatch(wt, 'main')).toContain('+++ b/database/migrations/001.sql');
   });
 
   it('ignores repository hooks in worker commits', async () => {
