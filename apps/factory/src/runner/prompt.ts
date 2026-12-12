@@ -1,3 +1,4 @@
+import { parsePolicy, type ReviewerKind } from '@factory/core';
 import type { CoderInput, PlannerInput, ReviewerInput, SecurityInput } from './types.ts';
 
 const MAX_DIFF = 30_000;
@@ -152,4 +153,51 @@ export function uxA11yPrompt(input: ReviewerInput): string {
   }
   parts.push('## Diff', '```diff', clip(input.diff, MAX_DIFF), '```', '## Answer', REVIEWER_ANSWER);
   return parts.join('\n\n');
+}
+
+/** Every agent prompt with ‹placeholders› for its inputs, as the UI's prompts page shows them. */
+export function promptCatalog(): {
+  agent: 'CODER' | 'PLANNER' | 'SECURITY' | ReviewerKind;
+  prompt: string;
+}[] {
+  const base = { packageId: '', title: '‹title›', diff: '‹diff of the branch against its target›' };
+  const workItems = [{ title: '‹work item title›', body: '‹work item text›' }];
+  const size = parsePolicy({}).pr_and_integration.pr_size_guardrails;
+  const earlier = ['‹findings of earlier rounds, only from round 2 on›'];
+  return [
+    {
+      agent: 'PLANNER',
+      // The size limits come from the project rules; the defaults stand in for them.
+      prompt: plannerPrompt({
+        ...base,
+        workItems,
+        maxFiles: size.max_files,
+        maxLines: size.max_lines_changed,
+        brief: '‹the part of a split›',
+      }),
+    },
+    {
+      agent: 'CODER',
+      prompt: coderPrompt({
+        ...base,
+        workItems,
+        attempt: 2,
+        plan: '‹plan of the planner›',
+        reloop: {
+          reason_code: 'VERIFY_FAILED',
+          summary: '‹why the last attempt came back›',
+          log_tail: '‹log tail›',
+        },
+      }),
+    },
+    {
+      agent: 'SECURITY',
+      prompt: securityPrompt({ ...base, dependencyFiles: ['‹changed lock file›'], earlier }),
+    },
+    { agent: 'CODE_ARCH', prompt: codeArchPrompt({ ...base, earlier }) },
+    {
+      agent: 'UX_A11Y',
+      prompt: uxA11yPrompt({ ...base, earlier, a11yReport: '‹report of the a11y runtime command›' }),
+    },
+  ];
 }

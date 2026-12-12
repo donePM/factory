@@ -34,6 +34,7 @@ const langs: { key: Lang; label: string }[] = [
   <nav aria-label="Main">
     <a href={back.home} aria-current={page.url.pathname === '/' ? 'page' : undefined}>{t('nav.home')}</a>
     <a href="/suggestions" aria-current={page.url.pathname.startsWith('/suggestions') ? 'page' : undefined}>{t('nav.suggestions')}</a>
+    <a href="/prompts" aria-current={page.url.pathname.startsWith('/prompts') ? 'page' : undefined}>{t('nav.prompts')}</a>
   </nav>
   {#if data.pause}
     <span class="live paused" title={t('nav.paused_by', { who: data.pause.paused_by })}>{t('nav.paused')}</span>

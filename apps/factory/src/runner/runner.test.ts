@@ -6,7 +6,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeRunner, parseCliOutput } from './claude-code.ts';
 import { sandboxEnv } from './env.ts';
 import { FakeRunner, filesFromWorkItems } from './fake.ts';
-import { codeArchPrompt, coderPrompt, plannerPrompt, securityPrompt, uxA11yPrompt } from './prompt.ts';
+import {
+  codeArchPrompt,
+  coderPrompt,
+  plannerPrompt,
+  promptCatalog,
+  securityPrompt,
+  uxA11yPrompt,
+} from './prompt.ts';
 import type { CoderInput } from './types.ts';
 
 const input = (over: Partial<CoderInput> = {}): CoderInput => ({
@@ -304,5 +311,14 @@ esac
     await chmod(bin, 0o755);
     const res = await new ClaudeCodeRunner({ bin }).runCoder(input(), { cwd: dir, signal, timeoutMs: 200 });
     expect(res).toMatchObject({ ok: false, error: 'timed out' });
+  });
+});
+
+describe('promptCatalog', () => {
+  it('shows every agent prompt with placeholders instead of package data', () => {
+    const c = promptCatalog();
+    expect(c.map((p) => p.agent)).toEqual(['PLANNER', 'CODER', 'SECURITY', 'CODE_ARCH', 'UX_A11Y']);
+    for (const p of c) expect(p.prompt).toContain('‹title›');
+    expect(c[0]?.prompt).toContain('more than 8 files');
   });
 });
