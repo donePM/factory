@@ -5,7 +5,7 @@ import {
   TrackIssuePayloadSchema,
   UpdatePrPayloadSchema,
 } from '@factory/core';
-import { claimDue, markRetry, markSent, type OutboxRow, setPackagePr } from '../db/outbox.ts';
+import { claimDue, markRetry, markSent, type OutboxRow, release, setPackagePr } from '../db/outbox.ts';
 import type { WorkerDeps } from '../worker/context.ts';
 import { type GithubClient, githubClient, HttpError, retryDelay } from './github.ts';
 
@@ -76,7 +76,13 @@ export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
   if (!deps.github) return 0;
   const gh = githubClient(deps.github);
   let sent = 0;
+  const failed = new Set<string>();
   for (const row of await claimDue(deps.pool, BATCH)) {
+    const keys = [row.package_id, row.work_item_id].filter((k): k is string => k !== null);
+    if (keys.some((k) => failed.has(k))) {
+      await release(deps.pool, row.id);
+      continue;
+    }
     try {
       const handler = row.target_system === 'github' ? GITHUB[row.action_type] : undefined;
       if (!handler) throw new Error(`no handler for ${row.target_system}/${row.action_type}`);
@@ -90,6 +96,7 @@ export async function dispatchOnce(deps: WorkerDeps): Promise<number> {
       );
       deps.log.warn({ outbox: row.id, action: row.action_type, err, delay }, 'egress retry');
       await markRetry(deps.pool, row, (err as Error).message, delay);
+      for (const k of keys) failed.add(k);
     }
   }
   return sent;

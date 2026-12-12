@@ -37,19 +37,20 @@ export class HttpError extends Error {
 const MAX_DELAY_SECONDS = 3600;
 
 /**
- * Seconds until the next attempt: the rate limit window on 429 or an exhausted 403 (retry-after,
- * x-ratelimit-reset), else 30 s · 2^attempt, at most an hour.
+ * Seconds until the next attempt: retry-after on 429/403, the rate limit window on 429 or an
+ * exhausted 403 (x-ratelimit-reset), else 30 s · 2^attempt, at most an hour.
  */
 export function retryDelay(
   res: { status: number; headers: Headers },
   attempt: number,
   now = Date.now(),
 ): number {
-  const limited =
-    res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0');
-  if (limited) {
+  if (res.status === 429 || res.status === 403) {
+    // Secondary rate limits come as 403 with retry-after, the primary one with remaining 0.
     const after = Number(res.headers.get('retry-after'));
     if (after > 0) return Math.min(after, MAX_DELAY_SECONDS);
+  }
+  if (res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')) {
     const reset = Number(res.headers.get('x-ratelimit-reset'));
     if (reset > 0) return Math.min(Math.max(1, Math.ceil(reset - now / 1000)), MAX_DELAY_SECONDS);
   }

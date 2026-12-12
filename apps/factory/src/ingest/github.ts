@@ -55,18 +55,30 @@ const maxUpdated = (items: IngestItem[], cursor: string | null): string | null =
     return max === null || iso > max ? iso : max;
   }, cursor);
 
+const PAGE = 100;
+const MAX_PAGES = 10;
+
 /**
  * Issues updated since the cursor, oldest first; pull requests in the issues API are skipped.
- * shortcut: one page (100) per poll, the next poll continues from the cursor; fine at poll intervals of a minute.
+ * Full pages are followed within the poll: since is inclusive, so a cursor on a timestamp shared by
+ * more than one page would return the same page forever. Past MAX_PAGES the next poll continues.
  */
 export async function fetchGithubIssues(
   deps: GithubDeps,
   repo: string,
   cursor: string | null,
 ): Promise<FetchResult> {
-  const q = new URLSearchParams({ state: 'all', sort: 'updated', direction: 'asc', per_page: '100' });
+  const q = new URLSearchParams({ state: 'all', sort: 'updated', direction: 'asc', per_page: String(PAGE) });
   if (cursor) q.set('since', cursor);
-  const raw = z.array(z.unknown()).parse(await githubClient(deps).call('GET', `/repos/${repo}/issues?${q}`));
+  const raw: unknown[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    if (page > 1) q.set('page', String(page));
+    const got = z
+      .array(z.unknown())
+      .parse(await githubClient(deps).call('GET', `/repos/${repo}/issues?${q}`));
+    raw.push(...got);
+    if (got.length < PAGE) break;
+  }
   const items = raw
     .map((r) => ({ r, i: IssueSchema.parse(r) }))
     .filter(({ i }) => i.pull_request === undefined)

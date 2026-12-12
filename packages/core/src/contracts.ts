@@ -29,6 +29,17 @@ export const PlannerOutputSchema = z.object({
     )
     // shortcut: a safety cap only; raise it if a PRD ever needs more slices.
     .max(1000)
+    // A later or unknown index would silently drop the dependency and run the slice in parallel.
+    .superRefine((slices, ctx) =>
+      slices.forEach((s, i) => {
+        if (s.after !== undefined && [s.after].flat().some((a) => a >= i))
+          ctx.addIssue({
+            code: 'custom',
+            path: [i, 'after'],
+            message: `slice ${i} may only build on earlier slices`,
+          });
+      }),
+    )
     .default([]),
 });
 export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;

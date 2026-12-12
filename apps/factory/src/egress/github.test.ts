@@ -21,6 +21,7 @@ describe('github egress', () => {
     const limited = new Headers({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset });
     expect(retryDelay({ status: 403, headers: limited }, 0, now)).toBe(120);
     expect(retryDelay({ status: 403, headers: new Headers() }, 2, now)).toBe(120);
+    expect(retryDelay({ status: 403, headers: new Headers({ 'retry-after': '60' }) }, 0, now)).toBe(60);
     expect(retryDelay({ status: 500, headers: new Headers() }, 0, now)).toBe(30);
     expect(retryDelay({ status: 500, headers: new Headers() }, 20, now)).toBe(3600);
   });

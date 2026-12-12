@@ -43,4 +43,24 @@ describe('PRD planning', () => {
     expect(replan(est(8, 900), est(9, 830), size)).toBe(false);
     expect(replan(est(9, 830), est(9, 830), size)).toBe(false);
   });
+
+  it('rejects a slice that builds on itself or a later one', () => {
+    const slice = (after?: number | number[]) => ({
+      title: 't',
+      plan_markdown: 'p',
+      estimated_files: [],
+      after,
+    });
+    const parse = (...after: (number | number[] | undefined)[]) =>
+      PlannerOutputSchema.safeParse({
+        plan_markdown: 'p',
+        estimated_files: [],
+        ux_relevant: false,
+        split_recommendations: after.map(slice),
+      }).success;
+    expect(parse(undefined, 0, [0, 1])).toBe(true);
+    expect(parse(undefined, 1)).toBe(false);
+    expect(parse(0)).toBe(false);
+    expect(parse(undefined, [0, 5])).toBe(false);
+  });
 });

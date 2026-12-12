@@ -19,7 +19,12 @@ export async function ensureBareRepo(
   barePath: string,
   opts: GitOptions = {},
 ): Promise<void> {
-  if (await exists(barePath)) return;
+  if (await exists(barePath)) {
+    // The project's repo_url changed: fetch from the new remote, not the old one.
+    const url = await git(barePath, ['config', '--get', 'remote.origin.url']);
+    if (url.stdout.trim() !== repoUrl) await git(barePath, ['remote', 'set-url', 'origin', repoUrl]);
+    return;
+  }
   await mkdir(dirname(barePath), { recursive: true });
   const tmp = `${barePath}.tmp-${randomUUID()}`;
   try {

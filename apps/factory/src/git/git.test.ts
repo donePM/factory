@@ -39,6 +39,17 @@ describe('git layer', () => {
     await ensureBareRepo(remote.url, bare); // idempotent
   });
 
+  it('follows a changed repo url', async () => {
+    const moved = await createRemote({ 'README.md': '# moved\n' });
+    try {
+      await ensureBareRepo(moved.url, bare);
+      await fetchOrigin(bare);
+      expect(await revParse(bare, 'refs/remotes/origin/main')).toBe(await moved.head('main'));
+    } finally {
+      await moved.cleanup();
+    }
+  });
+
   it('keeps an existing worktree and re-attaches an orphaned branch with its commits', async () => {
     await edit('src/app.txt', 'two\n');
     const sha = await commitAll(wt, 'change');

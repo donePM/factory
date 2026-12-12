@@ -52,14 +52,27 @@ export async function claimDue(db: Db, limit: number): Promise<OutboxRow[]> {
        UPDATE egress_outbox
           SET status = 'PROCESSING', attempts = attempts + 1,
               next_retry_at = now() + make_interval(secs => $2)
-        WHERE id IN (SELECT id FROM egress_outbox
+        WHERE id IN (SELECT id FROM egress_outbox e
                       WHERE status IN ('PENDING', 'PROCESSING') AND next_retry_at <= now()
+                        -- An earlier event of the same package or item still waits: this one waits too.
+                        AND NOT EXISTS (SELECT 1 FROM egress_outbox o
+                              WHERE o.id < e.id AND o.status IN ('PENDING', 'PROCESSING')
+                                AND o.next_retry_at > now()
+                                AND (o.package_id = e.package_id OR o.work_item_id = e.work_item_id))
                       ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
         RETURNING *)
      SELECT * FROM claimed ORDER BY id`,
     [limit, PROCESSING_LEASE_SECONDS],
   );
   return rows;
+}
+
+/** Unclaims an event without counting the attempt: an earlier one of its package or item just failed. */
+export async function release(db: Db, id: string): Promise<void> {
+  await db.query(
+    `UPDATE egress_outbox SET status = 'PENDING', attempts = attempts - 1, next_retry_at = now() WHERE id = $1`,
+    [id],
+  );
 }
 
 export async function markSent(db: Db, id: string): Promise<void> {
