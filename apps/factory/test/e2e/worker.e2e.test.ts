@@ -715,7 +715,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await outbox(first.id, 'OPEN_PR')).toMatchObject({ status: 'PENDING', attempts: 1 });
     expect((await outbox(first.id, 'OPEN_PR'))?.last_error).toMatch(/429/);
     expect(await dispatchOnce(deps)).toBe(0); // not due before retry-after
-    await pool.query('UPDATE egress_outbox SET next_retry_at = now()');
+    await pool.query('UPDATE egress_outbox SET next_retry_at = now() WHERE package_id = $1', [first.id]);
     expect(await dispatchOnce(deps)).toBe(1);
     expect(await getPackage(pool, first.id)).toMatchObject({
       pr_number: 7,
@@ -825,7 +825,7 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     await pool.query('DELETE FROM egress_outbox WHERE package_id = $1', [pkg.id]);
   });
 
-  it('16c: marks the GitHub issue in progress and closes it when its packages are done', async () => {
+  it('16g: marks the GitHub issue in progress and closes it when its packages are done', async () => {
     env = await setupProject(pool, { policy: { tracker: { assignee: 'rokde', on_done: 'close' } } });
     const calls: { req: string; body: string }[] = [];
     const stub: typeof fetch = async (url, init) => {
@@ -926,6 +926,27 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(polls).toBeGreaterThan(4);
     expect(await reasons(pool, pkg.id)).toContain('CI_PENDING');
     expect(await reasons(pool, pkg.id)).not.toContain('INFRA_ERROR');
+  });
+
+  it('16h: a check-runs call without access fails the step instead of waiting', async () => {
+    env = await setupProject(pool);
+    let polls = 0;
+    const stub: typeof fetch = async (url) => {
+      if (String(url).includes('/check-runs?')) {
+        polls++;
+        return new Response('bad credentials', { status: 401 });
+      }
+      return Response.json({});
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'No access', fileBlock('src/a.txt', 'a\n'));
+    await drain(deps);
+    expect(polls).toBeGreaterThan(0);
+    expect(await reasons(pool, pkg.id)).not.toContain('CI_PENDING');
+    expect(await stateOf(pool, pkg.id)).not.toBe('COMPLETED');
   });
 
   it('16e: merges when GitHub cancelled the CI job for lack of a runner', async () => {

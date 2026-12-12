@@ -60,8 +60,9 @@ const MAX_PAGES = 10;
 
 /**
  * Issues updated since the cursor, oldest first; pull requests in the issues API are skipped.
- * Full pages are followed within the poll: since is inclusive, so a cursor on a timestamp shared by
- * more than one page would return the same page forever. Past MAX_PAGES the next poll continues.
+ * A full page that shares one timestamp is followed within the poll: since is inclusive, so the cursor
+ * alone would return the same page forever. Any other page ends the poll, and the next one continues
+ * from the cursor: offsets into a list that moves while we read it would skip issues.
  */
 export async function fetchGithubIssues(
   deps: GithubDeps,
@@ -70,23 +71,34 @@ export async function fetchGithubIssues(
 ): Promise<FetchResult> {
   const q = new URLSearchParams({ state: 'all', sort: 'updated', direction: 'asc', per_page: String(PAGE) });
   if (cursor) q.set('since', cursor);
-  const raw: unknown[] = [];
+  const all: { i: z.infer<typeof IssueSchema>; item: IngestItem }[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     if (page > 1) q.set('page', String(page));
     const got = z
       .array(z.unknown())
-      .parse(await githubClient(deps).call('GET', `/repos/${repo}/issues?${q}`));
-    raw.push(...got);
-    if (got.length < PAGE) break;
+      .parse(await githubClient(deps).call('GET', `/repos/${repo}/issues?${q}`))
+      .map((r) => {
+        const i = IssueSchema.parse(r);
+        return {
+          i,
+          item: {
+            ...normalize(i, 'issue', r),
+            untrusted: !TRUSTED_AUTHORS.includes(i.author_association ?? ''),
+          },
+        };
+      });
+    all.push(...got);
+    if (got.length < PAGE || got[0]?.i.updated_at !== got.at(-1)?.i.updated_at) break;
   }
-  const items = raw
-    .map((r) => ({ r, i: IssueSchema.parse(r) }))
-    .filter(({ i }) => i.pull_request === undefined)
-    .map(({ r, i }) => ({
-      ...normalize(i, 'issue', r),
-      untrusted: !TRUSTED_AUTHORS.includes(i.author_association ?? ''),
-    }));
-  return { items, cursor: maxUpdated(items, cursor) };
+  const items = all.filter(({ i }) => i.pull_request === undefined).map(({ item }) => item);
+  // PRs move the cursor too: a full page of them would otherwise be read again on every poll.
+  return {
+    items,
+    cursor: maxUpdated(
+      all.map(({ item }) => item),
+      cursor,
+    ),
+  };
 }
 
 /**

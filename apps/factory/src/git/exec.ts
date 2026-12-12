@@ -33,7 +33,21 @@ export type GitOptions = {
   allowFail?: boolean;
 };
 
-const GIT_ENV = ['PATH', 'HOME', 'TMPDIR', 'SSH_AUTH_SOCK', 'GIT_EXEC_PATH'];
+// What git needs to reach the remote the way the operator set it up: SSH, proxy, CA, config dirs.
+const GIT_ENV = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'SSH_AUTH_SOCK',
+  'GIT_EXEC_PATH',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_SSL_CAINFO',
+  'SSL_CERT_FILE',
+  'XDG_CONFIG_HOME',
+  'GNUPGHOME',
+  ...['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap((k) => [k, k.toLowerCase()]),
+];
 const pick = (env: NodeJS.ProcessEnv, keys: string[]): Record<string, string> =>
   Object.fromEntries(keys.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]])));
 

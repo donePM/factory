@@ -16,10 +16,13 @@ describe('seatbelt', () => {
     expect(p).toContain('(deny network-outbound (remote ip))');
     expect(seatbeltProfile(box, '/w', true)).not.toContain('(remote ip)');
     expect(seatbeltProfile(box, '/w', true)).toContain('(path-literal "/Users/u/.orbstack/run/docker.sock")');
+    expect(p).toContain('(remote unix-socket (subpath "/Users/u/Library/Group Containers"))');
+    expect(p).toContain('(regex #"^/private/var/run/com\\.apple\\.launchd\\.")');
+    expect(p).toContain('(deny file-write* (subpath "/Users/u/data/wt/.git"))');
   });
 
   it('gives Claude Code the same read denials in its sandbox and its Read tool', () => {
-    const s = JSON.parse(claudeSandboxSettings(box));
+    const s = JSON.parse(claudeSandboxSettings(box, '/Users/u/data/wt'));
     expect(s.sandbox).toMatchObject({
       enabled: true,
       failIfUnavailable: true,
@@ -28,6 +31,8 @@ describe('seatbelt', () => {
     expect(s.sandbox.filesystem.denyRead).toEqual(box.denyRead);
     expect(s.sandbox.filesystem.allowWrite).toContain('/private/var/folders');
     expect(s.permissions.deny).toContain('Read(//Users/u/.ssh/**)');
+    expect(s.sandbox.filesystem.denyWrite).toEqual(['/Users/u/data/wt/.git']);
+    expect(s.permissions.deny).toContain('Edit(//Users/u/data/wt/.git)');
   });
 
   describe.runIf(process.platform === 'darwin')('sandbox-exec', () => {
@@ -51,7 +56,33 @@ describe('seatbelt', () => {
         });
       expect((await sh('cat ../secret/key')).exitCode).not.toBe(0);
       expect((await sh('echo x > ok && pwd')).exitCode).toBe(0);
+      await writeFile(join(dir, 'wt', '.git'), 'gitdir: /repo\n');
+      expect((await sh('echo "gitdir: /evil" > .git')).exitCode).not.toBe(0);
+      expect((await sh('rm .git')).exitCode).not.toBe(0);
+      expect(await readFile(join(dir, 'wt', '.git'), 'utf8')).toBe('gitdir: /repo\n');
       expect(await readFile(join(dir, 'wt', 'ok'), 'utf8')).toBe('x\n');
+    });
+
+    it('blocks agent sockets below the secret paths', async () => {
+      const sock = join(dir, 'secret', 'S.agent');
+      const server = createServer((c) => c.destroy());
+      await new Promise<void>((r) => server.listen(sock, r));
+      const curl = `curl -s --max-time 5 --unix-socket ${sock} http://x/`;
+      try {
+        const profile = seatbeltProfile(
+          { home: dir, denyRead: [join(dir, 'secret')] },
+          join(dir, 'wt'),
+          true,
+        );
+        const res = await runGroup('sandbox-exec', ['-p', profile, '/bin/sh', '-c', curl], {
+          cwd: dir,
+          env: { PATH: '/usr/bin:/bin' },
+          timeoutMs: 10_000,
+        });
+        expect(res.exitCode).toBe(7);
+      } finally {
+        server.close();
+      }
     });
 
     it('blocks the Docker socket behind its link, even with network on', async () => {

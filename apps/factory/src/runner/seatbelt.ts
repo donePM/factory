@@ -36,6 +36,20 @@ const resolved = (p: string) => {
   }
 };
 
+// Other sockets that hand out a host: the launchd SSH agent, 1Password and Secretive (Group Containers),
+// VM managers. Agents under the secret paths (gpg-agent in ~/.gnupg) are covered via denyRead below.
+const socketDirs = (box: Seatbelt) => [
+  `${box.home}/.orbstack`,
+  `${box.home}/.colima`,
+  `${box.home}/.lima`,
+  `${box.home}/.docker`,
+  `${box.home}/.local/share/containers`,
+  `${box.home}/Library/Containers/com.docker.docker`,
+  `${box.home}/Library/Group Containers`,
+  ...box.denyRead,
+];
+const launchdSockets = '(remote unix-socket (regex #"^/private/var/run/com\\.apple\\.launchd\\."))';
+
 const q = (p: string) => `"${p.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 const subpaths = (ps: string[]) => ps.map((p) => `(subpath ${q(p)})`).join(' ');
 
@@ -56,22 +70,32 @@ export function seatbeltProfile(box: Seatbelt, worktree: string, network: boolea
     // The Docker socket is a way out of any sandbox (`docker run -v /:/h`); reading it is not, connecting is.
     `(deny network-outbound ${dockerSockets(box.home)
       .map((p) => `(remote unix-socket (path-literal ${q(p)}))`)
-      .join(' ')})`,
+      .join(' ')} ${socketDirs(box)
+      .map((p) => `(remote unix-socket (subpath ${q(resolved(p))}))`)
+      .join(' ')} ${launchdSockets})`,
+    // The worktree's .git file points git at its repo: a rewritten one would run the worker's next git call
+    // (with the push token) against a config the command chose.
+    `(deny file-write* (subpath ${q(`${worktree}/.git`)}))`,
   ].join('\n');
 }
 
 /** `--settings` for the coder: Claude Code's own Seatbelt for Bash, permission rules for its Read/Edit tools. */
-export function claudeSandboxSettings(box: Seatbelt): string {
+export function claudeSandboxSettings(box: Seatbelt, worktree: string): string {
+  const git = `${worktree}/.git`;
   return JSON.stringify({
     sandbox: {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
-      filesystem: { denyRead: box.denyRead, allowWrite: [...scratch, ...caches(box.home)] },
+      filesystem: { denyRead: box.denyRead, allowWrite: [...scratch, ...caches(box.home)], denyWrite: [git] },
     },
     // `/**` matches below a path only: a secret file (the app key) needs its own rule.
     permissions: {
-      deny: box.denyRead.flatMap((p) => ['Read', 'Edit'].flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`])),
+      deny: [
+        ...box.denyRead.flatMap((p) => ['Read', 'Edit'].flatMap((t) => [`${t}(/${p})`, `${t}(/${p}/**)`])),
+        `Edit(/${git})`,
+        `Edit(/${git}/**)`,
+      ],
     },
   });
 }

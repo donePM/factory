@@ -11,7 +11,7 @@ import {
   transition,
 } from '../../db/packages.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
-import { githubClient, parseGithubRepo } from '../../egress/github.ts';
+import { githubClient, HttpError, parseGithubRepo } from '../../egress/github.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { git } from '../../git/exec.ts';
 import { ffPush, pushBranch, rebaseOnto } from '../../git/integrate.ts';
@@ -260,8 +260,10 @@ async function awaitCi(
   const { cfg, pool } = ctx;
   if (!ctx.github) return 'green';
   const gh = githubClient(ctx.github);
-  // GitHub unreadable is no verdict: wait as for a running CI, CI_TIMEOUT bounds it.
+  // GitHub briefly unreadable is no verdict: wait as for a running CI, CI_TIMEOUT bounds it.
+  // A 401/403/404 stays wrong on every retry and goes to the step's error handling.
   const runs = await gh.checkRuns(repo, head).catch((err: unknown) => {
+    if (err instanceof HttpError && err.status < 500 && err.status !== 429) throw err;
     ctx.log.warn({ err, pkg: pkg.id }, 'check runs unreadable');
     return null;
   });

@@ -98,6 +98,7 @@ async function upsertAll(
     const status = item.closed
       ? 'CANCELLED'
       : // A stranger's issue counts only once a maintainer gave it a required label (labels need triage rights).
+        // Issue templates can set labels themselves: required labels must not be ones a template adds.
         !isOwned(rules, item) || (item.untrusted && rules.required_labels.length === 0)
         ? 'IGNORED_OWNERSHIP'
         : item.kind === 'dependabot_pr'
@@ -117,7 +118,11 @@ async function upsertAll(
         WHERE $13::text <> 'CANCELLED' OR EXISTS (
           SELECT 1 FROM work_items WHERE project_id = $1::uuid AND ingest_source_id = $2::uuid AND external_id = $3::text)
        ON CONFLICT (project_id, ingest_source_id, external_id) DO UPDATE SET
-         external_url = EXCLUDED.external_url, title = EXCLUDED.title, body_markdown = EXCLUDED.body_markdown,
+         external_url = EXCLUDED.external_url,
+         -- A stranger's text freezes once a maintainer labelled it: a later edit must not swap the task.
+         title = CASE WHEN $19 AND work_items.status <> 'IGNORED_OWNERSHIP' THEN work_items.title ELSE EXCLUDED.title END,
+         body_markdown = CASE WHEN $19 AND work_items.status <> 'IGNORED_OWNERSHIP'
+                              THEN work_items.body_markdown ELSE EXCLUDED.body_markdown END,
          content_hash = EXCLUDED.content_hash, external_assignee = EXCLUDED.external_assignee,
          external_status = EXCLUDED.external_status, labels_json = EXCLUDED.labels_json,
          raw_payload_json = EXCLUDED.raw_payload_json, external_assignees_json = EXCLUDED.external_assignees_json,
@@ -145,6 +150,7 @@ async function upsertAll(
         OPEN_STATUSES,
         JSON.stringify(item.assignees),
         item.closed,
+        item.untrusted === true,
       ],
     );
     const row = rows[0];
