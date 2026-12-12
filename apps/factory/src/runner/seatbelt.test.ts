@@ -24,6 +24,7 @@ describe('seatbelt', () => {
       allowUnsandboxedCommands: false,
     });
     expect(s.sandbox.filesystem.denyRead).toEqual(box.denyRead);
+    expect(s.sandbox.filesystem.allowWrite).toContain('/private/var/folders');
     expect(s.permissions.deny).toContain('Read(//Users/u/.ssh/**)');
   });
 
