@@ -223,6 +223,12 @@ export const integrating: Step = async (ctx, pkg) => {
       });
     }
   }
+  // With a PR, MERGE_PR deletes the branch once GitHub marks it merged; deleting it now would close the PR.
+  if (!prNumber) {
+    await git(bare, ['push', '-q', 'origin', '--delete', branch], await remoteGit(ctx)).catch(
+      (err: unknown) => ctx.log.warn({ err, pkg: pkg.id }, 'branch cleanup'),
+    );
+  }
   await trackDone(ctx, pkg);
   await transition(pool, {
     pkg,

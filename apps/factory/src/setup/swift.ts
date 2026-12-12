@@ -1,5 +1,6 @@
 // Swift without Xcode (doc 11 §3): Command Line Tools, the 26.5 SDK (27 lacks the SwiftUI macro
-// plugin), Swift Testing only, one test target, and SwiftPM's own sandbox off inside Seatbelt.
+// plugin), Swift Testing only, one test target, and SwiftPM's and the compiler's own sandbox off
+// inside Seatbelt (the compiler runs its macro plugin server under sandbox-exec).
 export const CLT = '/Library/Developer/CommandLineTools';
 export const SDK = `${CLT}/SDKs/MacOSX26.5.sdk`;
 
@@ -7,7 +8,7 @@ const swift = (args: string) => `SDKROOT=${SDK} swift ${args}`;
 
 export const swiftCommands = {
   setup: swift('package --disable-sandbox resolve'),
-  typecheck: swift('build --disable-sandbox --build-tests'),
+  typecheck: swift('build --disable-sandbox -Xswiftc -disable-sandbox --build-tests'),
   test: 'scripts/test.sh --disable-sandbox',
   step_timeout_seconds: 1200,
 };
@@ -73,6 +74,8 @@ struct ${n}App: App {
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export SDKROOT="\${SDKROOT:-${SDK}}"
+# The compiler runs the macro plugin server under sandbox-exec, which fails inside another sandbox.
+[[ " $* " == *" --disable-sandbox "* ]] && set -- "$@" -Xswiftc -disable-sandbox
 
 run() { swift test "$@" 2>&1 | tee .test.log | grep -E "^(✔|✘|Test run)|error: " ; }
 
