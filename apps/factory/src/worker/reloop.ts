@@ -15,6 +15,14 @@ export async function enterImplementing(
 ): Promise<PackageRow | null> {
   const c = opts.failed ? bump(counters(pkg), opts.failed) : counters(pkg);
   const exhausted = exhaustedBudget(c, ctx.project.policy.budgets);
+  const patch: PackagePatch = {
+    ...opts.patch,
+    // An approval covers the code a human saw; a new round writes new code.
+    approved_at: null,
+    approved_by: null,
+    // After INTEGRATING the time went to waiting (lock, CI), not to the coder: the new round gets the full budget.
+    ...(pkg.state === 'INTEGRATING' ? { started_at: new Date() } : {}),
+  };
   if (exhausted) {
     await transition(ctx.pool, {
       pkg,
@@ -24,7 +32,7 @@ export async function enterImplementing(
       summary: `${exhausted} budget exhausted: ${reloop.summary}`,
       context: reloop,
       patch: {
-        ...opts.patch,
+        ...patch,
         attempt_counters_json: c,
         escalation_context_json: { budget: exhausted, counters: c, last: reloop },
       },
@@ -38,6 +46,6 @@ export async function enterImplementing(
     reasonCode: reloop.reason_code,
     summary: reloop.summary,
     context: reloop,
-    patch: { ...opts.patch, attempt_counters_json: bump(c, 'implement') },
+    patch: { ...patch, attempt_counters_json: bump(c, 'implement') },
   });
 }

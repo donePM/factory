@@ -5,6 +5,7 @@ import {
   counters,
   defer,
   getPackage,
+  lastStep,
   listTransitions,
   type PackageRow,
   transition,
@@ -157,7 +158,7 @@ export const integrating: Step = async (ctx, pkg) => {
   const push = await ffPush(wt, target, await remoteGit(ctx));
   if (!push.ok) {
     // Someone pushed to the target since our fetch (decision 14): one free retry, then it counts as a rebase.
-    const previous = (await listTransitions(pool, pkg.id)).at(-1);
+    const previous = lastStep(await listTransitions(pool, pkg.id));
     if (previous?.reason_code !== 'TARGET_MOVED') {
       return transition(pool, {
         pkg,
@@ -279,11 +280,10 @@ async function awaitCi(
         summary: `CI failed on ${head.slice(0, 12)}: ${ci.failed.map((r) => r.name).join(', ')}`,
         log_tail: logs.join('\n\n'),
       },
-      // The new round gets the full package time: the CI wait before it was not the coder's.
-      { failed: 'verify', patch: { started_at: new Date() } },
+      { failed: 'verify' },
     );
   }
-  const last = (await listTransitions(pool, pkg.id)).at(-1);
+  const last = lastStep(await listTransitions(pool, pkg.id));
   const waiting = last?.reason_code === 'CI_PENDING' && last.context_payload_json.commit === head;
   if (!waiting) {
     await transition(pool, {

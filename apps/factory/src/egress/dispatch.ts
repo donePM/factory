@@ -28,7 +28,7 @@ const GITHUB: Record<string, Handler> = {
     const p = MergePrPayloadSchema.parse(row.payload_json);
     const pr = await gh.getPr(p.repo, p.pr_number);
     if (!pr.merged) throw new Error(`PR #${p.pr_number} is not merged yet`);
-    await gh.comment(p.repo, p.pr_number, `Merged by the donePM factory as ${p.sha.slice(0, 12)}.`);
+    // Delete first: a retry repeats the delete (404/422 pass), not the comment.
     // Only the factory's own branch in the same repo: an author's branch stays theirs.
     const ref = pr.head?.ref;
     if (ref?.startsWith('factory/') && pr.head?.repo?.full_name === p.repo) {
@@ -36,6 +36,7 @@ const GITHUB: Record<string, Handler> = {
         if (!(err instanceof HttpError && (err.status === 404 || err.status === 422))) throw err;
       });
     }
+    await gh.comment(p.repo, p.pr_number, `Merged by the donePM factory as ${p.sha.slice(0, 12)}.`);
   },
   /** shortcut: a retry after the close may comment twice, until events track their sub-steps. */
   async CLOSE_PR(gh, row) {
