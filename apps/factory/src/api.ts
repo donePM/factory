@@ -75,4 +75,5 @@ export {
 } from './db/suggestions.ts';
 export { type IncomingItem, listIncoming } from './db/work-items.ts';
 export { type DiffStat, diffPatch, diffStat } from './git/worktree.ts';
+export { promptCatalog } from './runner/prompt.ts';
 export { liveActivity } from './worker/artifacts.ts';
