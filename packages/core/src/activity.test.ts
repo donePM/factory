@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentActivity, FLOW, stageOf } from './activity.ts';
+import { agentActivity, agentTranscript, FLOW, stageOf } from './activity.ts';
 import { PACKAGE_STATES } from './states.ts';
 
 const line = (o: unknown) => JSON.stringify(o);
@@ -44,5 +44,29 @@ describe('FLOW', () => {
     expect(stageOf('INTEGRATING').key).toBe('integrate');
     expect(stageOf('CANCELLED').key).toBe('stopped');
     expect(stageOf('CANCELLED', true)).toMatchObject({ key: 'split', kind: 'end' });
+  });
+});
+
+describe('agentTranscript', () => {
+  it('keeps words, calls, their output and the end, in order', () => {
+    const log = [
+      line({ type: 'assistant', message: { content: [{ type: 'text', text: 'Ich baue.' }] } }),
+      line({
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'make app' } }] },
+      }),
+      line({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', content: 'boom', is_error: true }] },
+      }),
+      'not json',
+      line({ type: 'result', is_error: false, result: 'fertig', total_cost_usd: 0.3176 }),
+    ].join('\n');
+    expect(agentTranscript(log)).toEqual([
+      { kind: 'say', text: 'Ich baue.' },
+      { kind: 'call', text: 'Bash: make app' },
+      { kind: 'output', text: 'boom', error: true },
+      { kind: 'end', text: 'fertig · $0.32', error: false },
+    ]);
   });
 });

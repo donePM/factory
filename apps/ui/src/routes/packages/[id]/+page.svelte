@@ -71,6 +71,7 @@ const day = (d: Date | string) =>
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 const num = (n: number) => n.toLocaleString(i18n.lang === 'de' ? 'de-DE' : 'en-GB');
 const artifact = (path: string) => `/artifacts/${path.split('/artifacts/')[1] ?? ''}`;
+const view = (path: string) => `/log/${path.split('/artifacts/')[1] ?? ''}`;
 const after =
   (c: typeof done) =>
   () =>
@@ -243,7 +244,7 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
       <Timeline class="history" aria-label={t('hist.title')}>
         {#each data.history as h, i (h.id)}
           {@const k = kind(h.to_state, h.reason_code)}
-          {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string } | null}
+          {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string; log_paths?: string[] } | null}
           <TimelineItem value={h.id} status="complete" class={k}>
             {#if i === 0 || day(h.created_at) !== day(data.history[i - 1].created_at)}<p class="day">{day(h.created_at)}</p>{/if}
             <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>
@@ -253,12 +254,14 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
               <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{clock(h.created_at)} · {h.actor}</TimelineTime>
               <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
               {#if h.findings.length}{@render findingList(h.findings)}{/if}
+              {#each [p?.log_path, ...(p?.log_paths ?? [])].filter((l) => !!l) as l (l)}
+                <a class="logref" href={view(l as string)}>{t('pkg.log')}: {(l as string).split('/').at(-1)}</a>
+              {/each}
               {#if p?.log_tail || p?.notes}
                 <details class="cause">
                   <summary>{p.log_tail ? t('pkg.cause') : t('pkg.notes')}</summary>
                   {#if p.notes}<p class="notes">{p.notes}</p>{/if}
                   {#if p.log_tail}<pre>{p.log_tail}</pre>{/if}
-                  {#if p.log_path}<a href={artifact(p.log_path)}>{t('pkg.log')}</a>{/if}
                 </details>
               {/if}
               <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
@@ -490,4 +493,5 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .cause summary { cursor: pointer; font-size: 0.85rem; color: var(--blue); }
   .cause .notes { white-space: pre-wrap; font-size: 0.85rem; }
   .cause pre { font-size: 0.75rem; max-height: 16rem; overflow: auto; }
+  .logref { display: block; font-size: 0.85rem; }
 </style>

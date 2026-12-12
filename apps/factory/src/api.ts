@@ -1,6 +1,7 @@
 /** What the web UI may use: read models plus the human actions the CLI offers. */
 export {
   type AgentStep,
+  agentTranscript,
   FLOW,
   IllegalTransitionError,
   packageScope,
@@ -11,6 +12,7 @@ export {
   scopesOverlap,
   stageOf,
   TERMINAL_STATES,
+  type TranscriptEntry,
 } from '@factory/core';
 export {
   authorizeUrl,
