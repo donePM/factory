@@ -4,10 +4,9 @@ import { finishReview, startReview } from '../../db/reviews.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
 import { branchDiff, changedFiles } from '../../git/worktree.ts';
-import { runGroup } from '../../proc.ts';
-import { sandboxEnv } from '../../runner/env.ts';
 import type { ReviewerInput } from '../../runner/types.ts';
 import { writeArtifact } from '../artifacts.ts';
+import { runProjectCommand } from '../commands.ts';
 import { checkAborted, type Step, type StepContext } from '../context.ts';
 import { liveLog } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
@@ -121,12 +120,12 @@ async function a11yRuntime(
   const { commands } = ctx.project;
   const cmd = commands.a11y_runtime;
   if (!cmd) return undefined;
-  const res = await runGroup(cmd, [], {
+  const res = await runProjectCommand(cmd, {
     cwd: wt,
-    env: sandboxEnv({ agentAuth: false }),
     timeoutMs: commands.step_timeout_seconds * 1000,
     signal: ctx.signal,
-    shell: true,
+    sandbox: ctx.cfg.sandbox,
+    network: false,
   });
   checkAborted(ctx.signal);
   const why = res.timedOut ? `timed out after ${commands.step_timeout_seconds}s` : `exit ${res.exitCode}`;

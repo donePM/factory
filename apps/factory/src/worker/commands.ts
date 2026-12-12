@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { type Commands, VERIFY_STEPS, type VerifyStep } from '@factory/core';
-import { runGroup } from '../proc.ts';
+import { type ProcResult, runGroup } from '../proc.ts';
 import { sandboxEnv } from '../runner/env.ts';
 import { type Seatbelt, seatbeltProfile } from '../runner/seatbelt.ts';
 import { writeArtifact } from './artifacts.ts';
@@ -8,6 +8,31 @@ import { writeArtifact } from './artifacts.ts';
 export type VerifyResult =
   | { ok: true }
   | { ok: false; step: VerifyStep; summary: string; logPath: string; logTail: string };
+
+/**
+ * Runs one project command in the worktree with the sandbox env, in its own session, and on the Mac host
+ * under Seatbelt (doc 11 §2).
+ */
+export async function runProjectCommand(
+  cmd: string,
+  opts: {
+    cwd: string;
+    timeoutMs: number;
+    signal: AbortSignal;
+    sandbox: Seatbelt | undefined;
+    network: boolean;
+  },
+): Promise<ProcResult> {
+  const run = {
+    cwd: opts.cwd,
+    env: sandboxEnv({ agentAuth: false }),
+    timeoutMs: opts.timeoutMs,
+    signal: opts.signal,
+  };
+  if (!opts.sandbox) return runGroup(cmd, [], { ...run, shell: true });
+  const profile = seatbeltProfile(opts.sandbox, await realpath(opts.cwd), opts.network);
+  return runGroup('sandbox-exec', ['-p', profile, '/bin/sh', '-c', cmd], run);
+}
 
 /**
  * Runs the configured commands_json steps in order, stopping at the first failure. Commands run in
@@ -28,25 +53,13 @@ export async function runVerify(
   for (const step of VERIFY_STEPS) {
     const cmd = commands[step];
     if (!cmd) continue;
-    const run = {
+    const res = await runProjectCommand(cmd, {
       cwd: opts.cwd,
-      env: sandboxEnv({ agentAuth: false }),
       timeoutMs: commands.step_timeout_seconds * 1000,
       signal: opts.signal,
-    };
-    const res = opts.sandbox
-      ? await runGroup(
-          'sandbox-exec',
-          [
-            '-p',
-            seatbeltProfile(opts.sandbox, await realpath(opts.cwd), step === 'setup'),
-            '/bin/sh',
-            '-c',
-            cmd,
-          ],
-          run,
-        )
-      : await runGroup(cmd, [], { ...run, shell: true });
+      sandbox: opts.sandbox,
+      network: step === 'setup',
+    });
     if (res.exitCode === 0 && !res.timedOut && !res.cancelled) continue;
     const why = res.timedOut
       ? `timed out after ${commands.step_timeout_seconds}s`

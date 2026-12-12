@@ -12,6 +12,8 @@ export type IngestItem = {
   createdAt: string;
   updatedAt: string;
   raw: unknown;
+  /** Written by someone without write access to the repo (GitHub issues only). */
+  untrusted?: boolean;
 };
 
 export type FetchResult = { items: IngestItem[]; cursor: string | null };

@@ -97,7 +97,8 @@ async function upsertAll(
       item.kind !== 'dependabot_pr' && item.kind !== 'pr' && item.labels.includes('prd') ? 'prd' : item.kind;
     const status = item.closed
       ? 'CANCELLED'
-      : !isOwned(rules, item)
+      : // A stranger's issue counts only once a maintainer gave it a required label (labels need triage rights).
+        !isOwned(rules, item) || (item.untrusted && rules.required_labels.length === 0)
         ? 'IGNORED_OWNERSHIP'
         : item.kind === 'dependabot_pr'
           ? 'QUEUED_FOR_BUNDLING'

@@ -18,7 +18,12 @@ const BaseSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
 });
-const IssueSchema = BaseSchema.extend({ pull_request: z.unknown().optional() }).passthrough();
+const IssueSchema = BaseSchema.extend({
+  pull_request: z.unknown().optional(),
+  author_association: z.string().optional(),
+}).passthrough();
+/** Authors with write access; anyone else's issue is a prompt from a stranger to an agent with the network. */
+const TRUSTED_AUTHORS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const RepoRef = z.object({ full_name: z.string() }).nullable().optional();
 const PullSchema = BaseSchema.extend({
   user: z.object({ login: z.string() }),
@@ -65,7 +70,10 @@ export async function fetchGithubIssues(
   const items = raw
     .map((r) => ({ r, i: IssueSchema.parse(r) }))
     .filter(({ i }) => i.pull_request === undefined)
-    .map(({ r, i }) => normalize(i, 'issue', r));
+    .map(({ r, i }) => ({
+      ...normalize(i, 'issue', r),
+      untrusted: !TRUSTED_AUTHORS.includes(i.author_association ?? ''),
+    }));
   return { items, cursor: maxUpdated(items, cursor) };
 }
 

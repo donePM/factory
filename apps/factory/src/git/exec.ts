@@ -33,17 +33,24 @@ export type GitOptions = {
   allowFail?: boolean;
 };
 
+const GIT_ENV = ['PATH', 'HOME', 'TMPDIR', 'SSH_AUTH_SOCK', 'GIT_EXEC_PATH'];
+const pick = (env: NodeJS.ProcessEnv, keys: string[]): Record<string, string> =>
+  Object.fromEntries(keys.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]])));
+
 /**
  * Runs git with hooks disabled: repo content (husky & co.) must never execute inside the worker's
  * own git calls, and no call may block on a credential prompt.
  */
 export async function git(cwd: string, args: readonly string[], opts: GitOptions = {}): Promise<GitResult> {
-  const full = ['-c', 'core.hooksPath=/dev/null', ...args];
+  // fsmonitor runs a configured command on status/add: a repo config written in a sandbox must not reach it.
+  const full = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args];
   const res = await execa('git', full, {
     cwd,
     reject: false,
     stripFinalNewline: true,
-    env: { GIT_TERMINAL_PROMPT: '0', ...opts.env },
+    // Only what git needs: the worker's own secrets (DATABASE_URL, tokens) stay out of anything git starts.
+    env: { ...pick(process.env, GIT_ENV), GIT_TERMINAL_PROMPT: '0', ...opts.env },
+    extendEnv: false,
     ...(opts.signal ? { cancelSignal: opts.signal } : {}),
   });
   if (res.isCanceled) throw opts.signal?.reason ?? new Error('git cancelled');

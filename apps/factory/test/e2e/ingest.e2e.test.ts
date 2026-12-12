@@ -61,7 +61,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     });
     const issue = (
       n: number,
-      o: { assignee?: string; labels?: string[]; state?: string; pr?: boolean } = {},
+      o: { assignee?: string; labels?: string[]; state?: string; pr?: boolean; author?: string } = {},
     ) => ({
       number: n,
       html_url: `https://github.com/o/r/issues/${n}`,
@@ -71,8 +71,10 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: (o.labels ?? []).map((name) => ({ name })),
       assignees: o.assignee ? [{ login: o.assignee }] : [],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: `2026-12-01T10:0${n}:00Z`,
       ...(o.pr ? { pull_request: { url: 'x' } } : {}),
+      ...(o.author ? { author_association: o.author } : {}),
     });
     let page = [
       issue(1, { assignee: 'bot', labels: ['bug'] }),
@@ -81,6 +83,8 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       issue(4, { assignee: 'bot', pr: true }),
       issue(5, { assignee: 'bot', state: 'closed' }),
       issue(6, { assignee: 'bot', labels: ['bug'] }),
+      // A stranger's issue: no required label, so no prompt from outside reaches the coder.
+      issue(7, { assignee: 'bot', author: 'NONE' }),
     ];
     const urls: string[] = [];
     const stub: typeof fetch = async (url) => {
@@ -100,6 +104,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       { external_id: '2', status: 'IGNORED_OWNERSHIP' },
       { external_id: '3', status: 'IGNORED_OWNERSHIP' },
       { external_id: '6', status: 'INGESTED' },
+      { external_id: '7', status: 'IGNORED_OWNERSHIP' },
     ]);
     const suggestions = await pool.query(
       'SELECT rationale, work_item_ids, status FROM grouping_suggestions WHERE project_id = $1',
@@ -110,23 +115,28 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
     ]);
     expect(suggestions.rows[0].work_item_ids).toHaveLength(2);
     const [source] = await listSources(pool, env.project.id);
-    expect(source?.sync_cursor).toBe('2026-12-01T10:06:00.000Z');
+    expect(source?.sync_cursor).toBe('2026-12-01T10:07:00.000Z');
     expect(await packagesOf(env.project.id)).toEqual([]); // debounce
 
     // Same page again: no duplicates; issue 3 is now ours, then it is closed before packaging.
     page = [issue(1, { assignee: 'bot', labels: ['bug'] }), issue(3, { assignee: 'bot' })];
     await ingestOnce(deps);
-    expect(urls[1]).toContain('since=2026-12-01T10%3A06%3A00.000Z');
+    expect(urls[1]).toContain('since=2026-12-01T10%3A07%3A00.000Z');
     expect((await items(env.project.id)).map((i) => i.status)).toEqual([
       'INGESTED',
       'IGNORED_OWNERSHIP',
       'INGESTED',
       'INGESTED',
+      'IGNORED_OWNERSHIP',
     ]);
     page = [issue(3, { assignee: 'bot', state: 'closed' }), issue(6, { assignee: 'bot', state: 'closed' })];
     await ingestOnce(deps);
     // Closed before the factory packaged them: forgotten.
-    expect((await items(env.project.id)).map((i) => i.status)).toEqual(['INGESTED', 'IGNORED_OWNERSHIP']);
+    expect((await items(env.project.id)).map((i) => i.status)).toEqual([
+      'INGESTED',
+      'IGNORED_OWNERSHIP',
+      'IGNORED_OWNERSHIP',
+    ]);
 
     // Seen but not packaged yet: the control room previews it under "Up next".
     expect(
@@ -235,6 +245,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: [{ name: 'dependencies' }],
       assignees: [],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: '2026-12-01T10:00:00Z',
     });
     const calls: string[] = [];
@@ -369,6 +380,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: [],
       assignees: [{ login: assignee }],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: `2026-12-01T10:0${n}:00Z`,
     });
     let page = [issue(1, 'bot'), issue(2, 'bot'), issue(3, 'bot')];
@@ -421,6 +433,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: (o.labels ?? ['factory:fix']).map((name) => ({ name })),
       assignees: [],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: '2026-12-01T10:00:00Z',
     });
     const calls: string[] = [];
@@ -533,6 +546,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: labels.map((name) => ({ name })),
       assignees: [],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: `2026-12-01T10:0${n}:00Z`,
     });
     const stub: typeof fetch = async () => Response.json([issue(1, ['prd']), issue(2, ['bug'])]);
@@ -561,6 +575,7 @@ describe('ingest e2e (fetch stub, real Postgres)', () => {
       labels: [{ name: label }],
       assignees: [],
       created_at: '2026-12-01T10:00:00Z',
+      author_association: 'OWNER',
       updated_at: `2026-12-01T10:0${n}:00Z`,
     });
     let page = [issue(1, 'auth'), issue(2, 'auth'), issue(3, 'billing'), issue(4, 'billing')];

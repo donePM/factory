@@ -113,7 +113,18 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
 }
 
 function seatbelt(home: string, keyPath: string | undefined): Seatbelt {
-  const secrets = ['.ssh', '.aws', '.gnupg', '.config', '.netrc', '.docker', 'Library/Keychains'];
+  const secrets = [
+    ...['.ssh', '.aws', '.gnupg', '.config', '.netrc', '.docker', 'Library/Keychains', '.kube'],
+    ...[
+      '.npmrc',
+      '.yarnrc.yml',
+      '.pypirc',
+      '.git-credentials',
+      '.gem/credentials',
+      '.cargo/credentials.toml',
+    ],
+    ...['.claude', '.claude.json', '.zsh_history', '.bash_history'],
+  ];
   return {
     home,
     denyRead: [...secrets.map((s) => `${home}/${s}`), FACTORY_ROOT, ...(keyPath ? [keyPath] : [])],
