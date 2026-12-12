@@ -26,6 +26,17 @@ describe('fetchGithubIssues', () => {
     expect(urls).toHaveLength(2);
   });
 
+  it('reads a bulk edit of more than ten pages in one poll', async () => {
+    const fetch: typeof globalThis.fetch = async (url) => {
+      const page = Number(new URL(String(url)).searchParams.get('page') ?? 1);
+      const ids = page <= 12 ? Array.from({ length: 100 }, (_, i) => (page - 1) * 100 + i + 1) : [1201];
+      return Response.json(ids.map((n) => issue(n, n === 1201 ? '2026-12-01T11:00:00Z' : undefined)));
+    };
+    const res = await fetchGithubIssues({ token: 't', fetch }, 'o/r', null);
+    expect(res.items).toHaveLength(1201);
+    expect(res.cursor).toBe('2026-12-01T11:00:00.000Z');
+  });
+
   it('stops after a page with several timestamps: the next poll goes on from the cursor', async () => {
     const urls: string[] = [];
     const fetch: typeof globalThis.fetch = async (url) => {

@@ -56,7 +56,9 @@ const maxUpdated = (items: IngestItem[], cursor: string | null): string | null =
   }, cursor);
 
 const PAGE = 100;
-const MAX_PAGES = 10;
+// shortcut: a bulk edit of more than 100 pages (10,000 issues with one timestamp) pins the cursor;
+// page into the next poll when a repo gets there.
+const MAX_PAGES = 100;
 
 /**
  * Issues updated since the cursor, oldest first; pull requests in the issues API are skipped.
