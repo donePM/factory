@@ -132,6 +132,33 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect(await env.remote.show('main', 'src/app.txt')).toBe('done');
   });
 
+  it('2c: escalates at once when the agent changes nothing and the same check fails again', async () => {
+    env = await setupProject(pool, { commands: { test: 'exit 1' } });
+    const deps = workerDeps(pool, env.dataDir, (input) => ({
+      files: input.attempt === 1 ? { 'src/app.txt': 'done\n' } : {},
+    }));
+    const pkg = await addItem(pool, env.project, 'Change app');
+    await drain(deps);
+
+    expect(await stateOf(pool, pkg.id)).toBe('ESCALATED');
+    expect(deps.runner.calls).toHaveLength(2);
+    expect((await listTransitions(pool, pkg.id)).at(-1)?.reason_code).toBe('VERIFY_FAILED_UNCHANGED');
+  });
+
+  it('2d: runs the setup command before the agent, so it finds the dependencies', async () => {
+    const flag = join(await mkdtemp(join(tmpdir(), 'deps-')), 'ready');
+    env = await setupProject(pool, { commands: { setup: `touch ${flag}`, test: 'test -f src/app.txt' } });
+    const seen: boolean[] = [];
+    const deps = workerDeps(pool, env.dataDir, () => {
+      seen.push(existsSync(flag));
+      return { files: { 'src/app.txt': 'done\n' } };
+    });
+    await addItem(pool, env.project, 'Change app');
+    await drain(deps);
+
+    expect(seen).toEqual([true]);
+  });
+
   it('3: resolves a rebase conflict with the conflict context', async () => {
     env = await setupProject(pool);
     const deps = workerDeps(pool, env.dataDir, async (input) => {

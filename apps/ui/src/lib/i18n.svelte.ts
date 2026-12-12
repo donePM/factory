@@ -119,6 +119,8 @@ const en = {
   'reason.CI_FAILED': 'The CI pipeline failed; the AI fixes it.',
   'reason.CI_TIMEOUT': 'The CI pipeline ran too long and was not waited for any longer.',
   'reason.FIX_NOT_FOUND': 'No manual fix was found on the branch.',
+  'reason.VERIFY_FAILED_UNCHANGED':
+    'The checks failed the same way although the AI changed nothing. Likely the environment, not the code.',
   'reason.other': 'The AI got stuck and needs a decision.',
   'reason.last': 'Last problem: {text}',
   'reason.findings': '{who} is not satisfied yet: {n} points are open.',
@@ -431,6 +433,8 @@ const de: Record<Key, string> = {
   'reason.CI_FAILED': 'Die CI-Pipeline ist fehlgeschlagen, die KI behebt das.',
   'reason.CI_TIMEOUT': 'Die CI-Pipeline lief zu lange, es wurde nicht weiter gewartet.',
   'reason.FIX_NOT_FOUND': 'Auf dem Branch wurde kein manueller Fix gefunden.',
+  'reason.VERIFY_FAILED_UNCHANGED':
+    'Die Prüfungen scheitern gleich, obwohl die KI nichts geändert hat. Wohl die Umgebung, nicht der Code.',
   'reason.other': 'Die KI steckt fest und braucht eine Entscheidung.',
   'reason.last': 'Letztes Problem: {text}',
   'reason.findings': '{who} ist noch nicht zufrieden: {n} Punkte sind offen.',

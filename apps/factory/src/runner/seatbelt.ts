@@ -10,6 +10,9 @@ const caches = (home: string) => [
   `${home}/.npm`,
 ];
 
+// Temp dirs: Foundation's atomic writes (the Swift build service) go through /private/var/folders.
+const scratch = ['/private/tmp', '/private/var/folders'];
+
 const q = (p: string) => `"${p.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 const subpaths = (ps: string[]) => ps.map((p) => `(subpath ${q(p)})`).join(' ');
 
@@ -23,7 +26,7 @@ export function seatbeltProfile(box: Seatbelt, worktree: string, network: boolea
     '(version 1)',
     '(allow default)',
     '(deny file-write* (subpath "/"))',
-    `(allow file-write* ${subpaths([worktree, '/private/tmp', '/private/var/folders', '/dev', ...caches(box.home)])})`,
+    `(allow file-write* ${subpaths([worktree, ...scratch, '/dev', ...caches(box.home)])})`,
     // file-read-data, not file-read*: path metadata must stay visible, or getcwd breaks.
     box.denyRead.length ? `(deny file-read-data ${subpaths(box.denyRead)})` : '',
     network ? '' : '(deny network-outbound (remote ip))',
@@ -37,7 +40,7 @@ export function claudeSandboxSettings(box: Seatbelt): string {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
-      filesystem: { denyRead: box.denyRead, allowWrite: caches(box.home) },
+      filesystem: { denyRead: box.denyRead, allowWrite: [...scratch, ...caches(box.home)] },
     },
     permissions: { deny: box.denyRead.flatMap((p) => [`Read(/${p}/**)`, `Edit(/${p}/**)`]) },
   });

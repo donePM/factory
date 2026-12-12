@@ -4,6 +4,7 @@ import { packageWorkItems } from '../../db/work-items.ts';
 import { filesWithConflictMarkers, restartOnTarget } from '../../git/integrate.ts';
 import { branchDiff, commitAll } from '../../git/worktree.ts';
 import { writeArtifact } from '../artifacts.ts';
+import { runVerify } from '../commands.ts';
 import { checkAborted, type Step } from '../context.ts';
 import { liveLog, shortId } from '../paths.ts';
 import { enterImplementing } from '../reloop.ts';
@@ -39,6 +40,15 @@ export const implementing: Step = async (ctx, pkg) => {
     body: w.body_markdown ?? '',
   }));
   const diff = conflict ? '' : await branchDiff(wt, pkg.target_branch);
+  // The agent's sandbox has no network and may not write .git/config: fetch dependencies for it first.
+  // A failure here shows up again in VERIFYING_LOCAL with its log.
+  const { setup, step_timeout_seconds } = ctx.project.commands;
+  if (setup) {
+    await runVerify(
+      { setup, step_timeout_seconds },
+      { cwd: wt, signal, dataDir: cfg.dataDir, packageId: pkg.id, label: 'prepare', sandbox: cfg.sandbox },
+    );
+  }
   const res = await ctx.runner.runCoder(
     {
       packageId: pkg.id,
