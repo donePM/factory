@@ -1,4 +1,4 @@
-import { listTransitions, type PackageRow, transition } from '../../db/packages.ts';
+import { lastStep, listTransitions, type PackageRow, transition } from '../../db/packages.ts';
 import { revParse } from '../../git/bare-repo.ts';
 import { git } from '../../git/exec.ts';
 import { runVerify } from '../commands.ts';
@@ -21,7 +21,7 @@ async function takeManualFix(ctx: StepContext, pkg: PackageRow): Promise<'ok' | 
 /** VERIFYING_LOCAL → SECURITY_REVIEW, or back to IMPLEMENTING with the failing log. */
 export const verifying: Step = async (ctx, pkg) => {
   const history = await listTransitions(ctx.pool, pkg.id);
-  if (history.at(-1)?.reason_code === 'HUMAN_FIX') {
+  if (lastStep(history)?.reason_code === 'HUMAN_FIX') {
     if ((await takeManualFix(ctx, pkg)) === 'missing') {
       const summary = `no pushed fix on origin/${pkg.branch_name}: push the branch, then resume again`;
       await transition(ctx.pool, {
@@ -48,7 +48,7 @@ export const verifying: Step = async (ctx, pkg) => {
   if (!res.ok) {
     // Unchanged code failing the same step again is the environment, not the code: another round only burns budget.
     const before = history.findLast((t) => t.reason_code === 'VERIFY_FAILED');
-    if (history.at(-1)?.reason_code === 'NO_CHANGES' && before?.summary === res.summary) {
+    if (lastStep(history)?.reason_code === 'NO_CHANGES' && before?.summary === res.summary) {
       const summary = `${res.summary} again without any change: check the environment (sandbox, toolchain, network)`;
       const last = {
         reason_code: 'VERIFY_FAILED_UNCHANGED',

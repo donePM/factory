@@ -85,8 +85,13 @@ export async function retryPackage(
     summary,
     context: { ...last, reason_code: 'HUMAN_RETRY', summary },
     patch: keep
-      ? { attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }), started_at: new Date() }
-      : { attempt_counters_json: AttemptCountersSchema.parse({}) },
+      ? {
+          attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }),
+          started_at: new Date(),
+          approved_at: null,
+          approved_by: null,
+        }
+      : { attempt_counters_json: AttemptCountersSchema.parse({}), approved_at: null, approved_by: null },
   });
 }
 
@@ -235,6 +240,11 @@ export async function resumeAfterFix(pool: pg.Pool, idOrPrefix: string, actor: s
     reasonCode: 'HUMAN_FIX',
     summary: `manual fix on ${pkg.branch_name} by ${actor}`,
     context: { reason_code: 'HUMAN_FIX' },
-    patch: { attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }), started_at: new Date() },
+    patch: {
+      attempt_counters_json: AttemptCountersSchema.parse({ implement: 1 }),
+      started_at: new Date(),
+      approved_at: null,
+      approved_by: null,
+    },
   });
 }

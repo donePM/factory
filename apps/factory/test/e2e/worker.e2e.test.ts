@@ -310,12 +310,47 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
       paths: ['database/migrations/001.sql'],
     });
 
+    // The human approves hours later: the wait is not the coder's time, no PACKAGE_TIMEOUT.
+    await pool.query("UPDATE execution_packages SET started_at = now() - interval '2 hours'");
     await approvePackage(pool, pkg.id.slice(0, 8), 'cli:test');
     await drain(deps);
     p = await getPackage(pool, pkg.id);
     expect(p?.state).toBe('COMPLETED');
     expect(p?.approved_by).toBe('cli:test');
     expect(await env.remote.show('main', 'database/migrations/001.sql')).toBe('select 1;');
+  });
+
+  it('5b: an approval covers only the code the human saw: after a red CI the new round waits again', async () => {
+    env = await setupProject(pool);
+    let first: string | undefined;
+    const stub: typeof fetch = async (url) => {
+      const sha = /commits\/(\w+)\/check-runs/.exec(String(url))?.[1];
+      if (!sha) return Response.json({});
+      first ??= sha;
+      return Response.json(
+        sha === first
+          ? { check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'failure' }] }
+          : GREEN,
+      );
+    };
+    const deps = {
+      ...workerDeps(pool, env.dataDir, (input) => ({
+        files: { 'database/migrations/001.sql': `select ${input.attempt};\n` },
+      })),
+      github: { token: 't', fetch: stub, repoOf: () => 'o/r' },
+    };
+    const pkg = await addItem(pool, env.project, 'Migration');
+    await drain(deps);
+    expect(await stateOf(pool, pkg.id)).toBe('AWAITING_HUMAN_APPROVAL');
+
+    await approvePackage(pool, pkg.id, 'cli:test');
+    await drain(deps);
+    const p = await getPackage(pool, pkg.id);
+    expect(p?.state).toBe('AWAITING_HUMAN_APPROVAL');
+    expect(p?.approved_at).toBeNull();
+    expect(await reasons(pool, pkg.id)).toContain('CI_FAILED');
+    // Its OPEN_PR must not reach the dispatch of a later test.
+    await pool.query('DELETE FROM egress_outbox WHERE package_id = $1', [pkg.id]);
   });
 
   it('6: a second worker takes over an expired lease without a duplicate commit', async () => {
@@ -697,7 +732,11 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
     expect((await outbox(first.id, 'MERGE_PR'))?.status).toBe('SENT');
     expect(await getPackage(pool, second.id)).toMatchObject({ pr_number: 8 });
     expect(calls.find((c) => c.req.endsWith('/comments'))?.body).toContain(head?.slice(0, 12));
-    expect(calls.map((c) => c.req)).toContain('DELETE /repos/o/r/git/refs/heads/factory/pkg-7');
+    const reqs = calls.map((c) => c.req);
+    expect(reqs.indexOf('DELETE /repos/o/r/git/refs/heads/factory/pkg-7')).toBeLessThan(
+      reqs.lastIndexOf('POST /repos/o/r/issues/7/comments'),
+    );
+    expect(reqs).toContain('DELETE /repos/o/r/git/refs/heads/factory/pkg-7');
     expect(calls.every((c) => c.auth === 'Bearer inst-o/r')).toBe(true);
   });
 
@@ -1041,13 +1080,20 @@ describe('worker e2e (fake runner, real Postgres, file:// remote)', () => {
 
     await env.remote.pushCommit({ 'src/app.txt': 'fixed\n' }, 'human fix', branch);
     await resumeAfterFix(pool, pkg.id, 'ui:test');
+    // A failed first try (fetch down) must not hide the HUMAN_FIX from the retry.
+    await pool.query(
+      `INSERT INTO state_transitions (package_id, from_state, to_state, actor, reason_code, summary)
+       VALUES ($1, 'VERIFYING_LOCAL', 'VERIFYING_LOCAL', 'worker:test', 'INFRA_ERROR', 'fetch failed')`,
+      [pkg.id],
+    );
     await drain(deps);
     p = await getPackage(pool, pkg.id);
     expect(p?.state).toBe('COMPLETED');
     expect(await env.remote.show('main', 'src/app.txt')).toBe('fixed');
     expect(deps.runner.calls).toHaveLength(3);
-    expect((await reasons(pool, pkg.id)).slice(-6)).toEqual([
+    expect((await reasons(pool, pkg.id)).slice(-7)).toEqual([
       'HUMAN_FIX',
+      'INFRA_ERROR',
       'VERIFY_PASSED',
       'SECURITY_PASSED',
       'REVIEW_PASSED',

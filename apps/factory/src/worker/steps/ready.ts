@@ -1,7 +1,14 @@
 import { isOwned, OwnershipRulesSchema, packageScope, scopesOverlap } from '@factory/core';
 import { withAdvisoryLock } from '../../db/locks.ts';
 import { openFactoryPrs } from '../../db/outbox.ts';
-import { activePackages, defer, listTransitions, type PackageRow, transition } from '../../db/packages.ts';
+import {
+  activePackages,
+  defer,
+  lastStep,
+  listTransitions,
+  type PackageRow,
+  transition,
+} from '../../db/packages.ts';
 import { packageWorkItems } from '../../db/work-items.ts';
 import { git } from '../../git/exec.ts';
 import type { Step, StepContext } from '../context.ts';
@@ -28,7 +35,7 @@ export const ready: Step = async (ctx, pkg) => {
   if (pkg.loop_type !== 'PR_REMEDIATION' && (await openFactoryPrs(pool, project.id, pkg.id)) >= limit) {
     const deferSeconds = cfg.waitSeconds * PR_LIMIT_WAIT_FACTOR;
     // One audit row per wait, not one per retry.
-    if ((await listTransitions(pool, pkg.id)).at(-1)?.reason_code === 'PR_LIMIT_REACHED') {
+    if (lastStep(await listTransitions(pool, pkg.id))?.reason_code === 'PR_LIMIT_REACHED') {
       await defer(pool, pkg, cfg.workerId, deferSeconds);
     } else {
       await transition(pool, {

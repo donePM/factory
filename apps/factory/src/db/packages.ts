@@ -388,6 +388,10 @@ export async function listTransitions(db: Db, packageId: string): Promise<Transi
   return rows;
 }
 
+/** The last transition before the retried INFRA_ERRORs: those must not hide what the step reacts to. */
+export const lastStep = (history: TransitionRow[]): TransitionRow | undefined =>
+  history.findLast((t) => t.reason_code !== 'INFRA_ERROR');
+
 /** Findings a gate (SECURITY_REVIEW or REVIEWING) sent back in earlier rounds, oldest first. */
 export async function earlierFindings(db: Db, packageId: string, gate: PackageState): Promise<unknown[]> {
   const { rows } = await db.query<{ f: unknown }>(

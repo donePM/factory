@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { execa } from 'execa';
 
 export type ProcResult = {
@@ -11,9 +12,9 @@ export type ProcResult = {
 const KILL_GRACE_MS = 5_000;
 
 /**
- * Runs a command in its own process group and kills the whole group on timeout or abort, so that
- * grandchildren (an agent's shell tools, `composer` under `sh -c`) cannot outlive the step and keep
- * its pipes open. Never throws for a non-zero exit.
+ * Runs a command in its own session and kills everything in it on timeout, abort and exit, so that
+ * grandchildren (an agent's shell tools, `composer` under `sh -c`, SwiftPM helpers in their own process
+ * group) cannot outlive the step and keep its pipes open. Never throws for a non-zero exit.
  */
 export async function runGroup(
   file: string,
@@ -40,13 +41,18 @@ export async function runGroup(
   if (opts.onStdout) child.stdout?.on('data', (b: Buffer) => opts.onStdout?.(String(b)));
   let timedOut = false;
   let cancelled = false;
+  // detached makes the child a session leader: its sid is its pid, and only a setsid() escapes it.
   const killGroup = (signal: NodeJS.Signals) => {
+    if (!child.pid) return;
     try {
-      if (child.pid) process.kill(-child.pid, signal);
+      process.kill(-child.pid, signal);
     } catch {
       // group already gone
     }
+    spawnSync('pkill', [`-${signal.slice(3)}`, '-s', String(child.pid)], { stdio: 'ignore' });
   };
+  // Background jobs left behind would hold the pipes open, and `await child` would wait for them.
+  child.nodeChildProcess.once('exit', () => killGroup('SIGKILL'));
   const stop = () => {
     killGroup('SIGTERM');
     setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref();
