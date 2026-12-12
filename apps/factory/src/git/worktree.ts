@@ -77,6 +77,12 @@ export type DiffStat = { files: { path: string; added: number; deleted: number }
  * `git diff --numstat` of the branch against the target (merge base). Commit to commit, so it never
  * writes the index and also works on the UI's read-only mount. Binary files count as 0 lines.
  */
+/** The branch's changes as a unified diff; shortcut: cut at 200 kB, the file list above still shows everything. */
+export async function diffPatch(worktreePath: string, targetBranch: string): Promise<string> {
+  const res = await git(worktreePath, ['diff', '--no-color', `refs/remotes/origin/${targetBranch}...HEAD`]);
+  return res.stdout.length > 200_000 ? `${res.stdout.slice(0, 200_000)}\n…` : res.stdout;
+}
+
 export async function diffStat(worktreePath: string, targetBranch: string): Promise<DiffStat> {
   const res = await git(worktreePath, [
     'diff',

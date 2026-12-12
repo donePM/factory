@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import {
   approvePackage,
   cancelPackage,
+  diffPatch,
   diffStat,
   FLOW,
   findPackage,
@@ -77,6 +78,9 @@ export const load: PageServerLoad = async ({ params }) => {
     // The diff is read from the shared worktree; it may be mid-rebase, so a failure only hides it.
     diff: hasWorktree
       ? await diffStat(pkg.worktree_path as string, pkg.target_branch).catch(() => null)
+      : null,
+    patch: hasWorktree
+      ? await diffPatch(pkg.worktree_path as string, pkg.target_branch).catch(() => null)
       : null,
   };
 };

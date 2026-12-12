@@ -243,6 +243,7 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
       <Timeline class="history" aria-label={t('hist.title')}>
         {#each data.history as h, i (h.id)}
           {@const k = kind(h.to_state, h.reason_code)}
+          {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string } | null}
           <TimelineItem value={h.id} status="complete" class={k}>
             {#if i === 0 || day(h.created_at) !== day(data.history[i - 1].created_at)}<p class="day">{day(h.created_at)}</p>{/if}
             <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>
@@ -252,12 +253,42 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
               <TimelineTime datetime={new Date(h.created_at).toISOString()} class="time">{clock(h.created_at)} · {h.actor}</TimelineTime>
               <TimelineDescription class="desc">{label(h.reason_code, h.summary)}</TimelineDescription>
               {#if h.findings.length}{@render findingList(h.findings)}{/if}
+              {#if p?.log_tail || p?.notes}
+                <details class="cause">
+                  <summary>{p.log_tail ? t('pkg.cause') : t('pkg.notes')}</summary>
+                  {#if p.notes}<p class="notes">{p.notes}</p>{/if}
+                  {#if p.log_tail}<pre>{p.log_tail}</pre>{/if}
+                  {#if p.log_path}<a href={artifact(p.log_path)}>{t('pkg.log')}</a>{/if}
+                </details>
+              {/if}
               <code class="tech">{h.from_state ?? '∅'} → {h.to_state} · {h.reason_code}</code>
             </div>
           </TimelineItem>
         {/each}
       </Timeline>
     </section>
+
+    <Collapsible>
+      <CollapsibleTrigger>{t('pkg.diff')}{#if data.diff} · {t('pkg.files', { n: data.diff.files.length })}{/if}</CollapsibleTrigger>
+      <CollapsiblePanel>
+        {#if data.diff}
+          <table>
+            <tbody>
+              {#each data.diff.files as f (f.path)}
+                <tr><td><code>{f.path}</code></td><td>+{f.added}</td><td>−{f.deleted}</td></tr>
+              {/each}
+            </tbody>
+            <tfoot><tr><td>{t('pkg.files', { n: data.diff.files.length })}</td><td colspan="2">{t('pkg.lines', { n: data.diff.lines })}</td></tr></tfoot>
+          </table>
+          {#if data.patch}
+            <h3>{t('pkg.patch')}</h3>
+            <pre class="patch">{#each data.patch.split('\n') as line, i (i)}<span class={line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') ? 'file' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''}>{line || ' '}</span>{/each}</pre>
+          {/if}
+        {:else}
+          <p class="muted">{t('pkg.noWorktree')}</p>
+        {/if}
+      </CollapsiblePanel>
+    </Collapsible>
 
     <Collapsible>
       <CollapsibleTrigger>{t('pkg.tech')}</CollapsibleTrigger>
@@ -304,20 +335,6 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
         {#if escalation?.last?.log_tail}
           {#if escalation.last.log_path}<p><a href={artifact(escalation.last.log_path)}>{t('pkg.log')}</a></p>{/if}
           <pre>{escalation.last.log_tail}</pre>
-        {/if}
-
-        <h3>{t('pkg.diff')}</h3>
-        {#if data.diff}
-          <table>
-            <tbody>
-              {#each data.diff.files as f (f.path)}
-                <tr><td><code>{f.path}</code></td><td>+{f.added}</td><td>−{f.deleted}</td></tr>
-              {/each}
-            </tbody>
-            <tfoot><tr><td>{t('pkg.files', { n: data.diff.files.length })}</td><td colspan="2">{t('pkg.lines', { n: data.diff.lines })}</td></tr></tfoot>
-          </table>
-        {:else}
-          <p class="muted">{t('pkg.noWorktree')}</p>
         {/if}
 
         {#if data.reviews.length}
@@ -464,4 +481,13 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
   .card :global(.warn .desc) { margin-top: 0.35rem; padding: 0.55rem 0.75rem; border-radius: 10px; background: var(--amber-bg); border: 1px solid var(--amber-line); color: var(--amber-text); }
   .tech { flex-basis: 100%; margin-top: 0.2rem; font-size: 0.72rem; color: var(--faint); }
   h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
+  .patch { font-size: 0.8rem; line-height: 1.45; overflow-x: auto; }
+  .patch span { display: block; white-space: pre; }
+  .patch .add { background: color-mix(in srgb, #2a7 18%, transparent); }
+  .patch .del { background: color-mix(in srgb, #d33 18%, transparent); }
+  .patch .hunk { color: var(--blue); }
+  .patch .file { font-weight: 600; }
+  .cause summary { cursor: pointer; font-size: 0.85rem; color: var(--blue); }
+  .cause .notes { white-space: pre-wrap; font-size: 0.85rem; }
+  .cause pre { font-size: 0.75rem; max-height: 16rem; overflow: auto; }
 </style>
