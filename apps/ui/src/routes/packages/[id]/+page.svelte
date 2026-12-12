@@ -1,5 +1,4 @@
 <script lang="ts">
-import { isFailure as bad } from '@factory/app/api';
 import { Button } from '@ui-sdk/svelte/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/svelte/collapsible';
 import { Field, FieldLabel } from '@ui-sdk/svelte/field';
@@ -51,10 +50,10 @@ const label = (code: string, summary: string | null) => {
   return r === t('reason.other') ? (summary ?? code) : r;
 };
 // Milestones get a large marker; problems are amber, the rest are small steps.
-const kind = (to: string, code: string) =>
+const kind = (to: string, failed: boolean) =>
   to === 'COMPLETED'
     ? 'ok'
-    : bad(code) || to === 'ESCALATED' || to === 'FAILED' || to === 'AWAITING_HUMAN_APPROVAL'
+    : failed || to === 'ESCALATED' || to === 'FAILED' || to === 'AWAITING_HUMAN_APPROVAL'
       ? 'warn'
       : to === 'IMPLEMENTING'
         ? 'round'
@@ -70,11 +69,10 @@ const when = (d: Date | string) =>
   new Date(d).toDateString() === new Date().toDateString() ? clock(d) : `${day(d)}, ${clock(d)}`;
 const sum = (steps: { tokens_used: number | null }[]) => steps.reduce((n, s) => n + (s.tokens_used ?? 0), 0);
 // One mark per stage a round went through, in order; bad if any of its steps failed.
-const marks = (steps: { ended: string; reason_code: string }[]) => {
+const marks = (steps: { ended: string; failed: boolean }[]) => {
   const m = new Map<string, boolean>();
   for (const s of steps)
-    if (s.ended !== 'ready')
-      m.set(s.ended, (m.get(s.ended) ?? false) || bad(s.reason_code) || s.ended === 'escalated');
+    if (s.ended !== 'ready') m.set(s.ended, (m.get(s.ended) ?? false) || s.failed || s.ended === 'escalated');
   return [...m].map(([stage, bad]) => ({ stage, bad }));
 };
 const json = (v: unknown) => JSON.stringify(v, null, 2);
@@ -293,7 +291,7 @@ const depState = (d: { stage: string; kind: string }): keyof typeof DEP_ICON =>
             </summary>
             <Timeline class="history" aria-label={t('hist.title')}>
               {#each g.steps.toReversed() as h, i (h.id)}
-                {@const k = kind(h.to_state, h.reason_code)}
+                {@const k = kind(h.to_state, h.failed)}
                 {@const p = h.context_payload_json as { notes?: string; log_tail?: string; log_path?: string; log_paths?: string[] } | null}
                 <TimelineItem value={h.id} status="complete" class={k}>
                   <TimelineMarker class="marker">{#if k === 'ok'}✓{:else if k === 'warn'}!{/if}</TimelineMarker>

@@ -10,6 +10,7 @@ import {
   FLOW,
   findPackage,
   findProject,
+  isFailure,
   listPackages,
   listReviews,
   listTransitions,
@@ -68,6 +69,7 @@ export const load: PageServerLoad = async ({ params }) => {
         ...t,
         ended: t.from_state ? stageOf(t.from_state).key : 'ready',
         stage: stageOf(t.to_state, t.reason_code === 'SPLIT').key,
+        failed: isFailure(t.reason_code),
         // A retry repeats the findings it answers; they show once, at the review that raised them.
         findings: t.reason_code === 'HUMAN_RETRY' ? [] : findingsOf(t),
       })),
