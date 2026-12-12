@@ -53,8 +53,17 @@ describe('runner', () => {
       JIRA_API_TOKEN: 'j',
       ANTHROPIC_API_KEY: 'k',
     };
-    expect(sandboxEnv({ agentAuth: true }, src)).toEqual({ CI: '1', PATH: '/bin', ANTHROPIC_API_KEY: 'k' });
-    expect(sandboxEnv({ agentAuth: false }, src)).toEqual({ CI: '1', PATH: '/bin' });
+    expect(sandboxEnv({ agentAuth: true }, src)).toEqual({
+      CI: '1',
+      GIT_CONFIG_NOSYSTEM: '1',
+      PATH: '/bin',
+      ANTHROPIC_API_KEY: 'k',
+    });
+    expect(sandboxEnv({ agentAuth: false }, src)).toEqual({
+      CI: '1',
+      GIT_CONFIG_NOSYSTEM: '1',
+      PATH: '/bin',
+    });
   });
 
   it('parses structured output, falls back to the final text and reports contract errors', () => {

@@ -57,7 +57,16 @@ const pick = (env: NodeJS.ProcessEnv, keys: string[]): Record<string, string> =>
  */
 export async function git(cwd: string, args: readonly string[], opts: GitOptions = {}): Promise<GitResult> {
   // fsmonitor runs a configured command on status/add: a repo config written in a sandbox must not reach it.
-  const full = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args];
+  // A nested repo in the worktree brings its own config (filters): status must not descend into it.
+  const full = [
+    '-c',
+    'core.hooksPath=/dev/null',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'diff.ignoreSubmodules=all',
+    ...args,
+  ];
   const res = await execa('git', full, {
     cwd,
     reject: false,

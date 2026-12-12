@@ -23,7 +23,7 @@ const IssueSchema = BaseSchema.extend({
   author_association: z.string().optional(),
 }).passthrough();
 /** Authors with write access; anyone else's issue is a prompt from a stranger to an agent with the network. */
-const TRUSTED_AUTHORS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+export const TRUSTED_AUTHORS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const RepoRef = z.object({ full_name: z.string() }).nullable().optional();
 const PullSchema = BaseSchema.extend({
   user: z.object({ login: z.string() }),
