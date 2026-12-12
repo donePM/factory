@@ -105,6 +105,62 @@ const short = (path: unknown) =>
     .join('/');
 const clip = (text: string, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
+export type TranscriptEntry = {
+  kind: 'say' | 'think' | 'call' | 'output' | 'end';
+  text: string;
+  error?: boolean;
+};
+
+/** Everything an agent run did, in order, from its stream-json log: its words, tool calls and their output. */
+export function agentTranscript(streamJson: string): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  for (const raw of streamJson.split('\n')) {
+    let ev: {
+      type?: string;
+      is_error?: boolean;
+      result?: string;
+      total_cost_usd?: number;
+      message?: { content?: unknown };
+    };
+    try {
+      ev = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (ev.type === 'result') {
+      const cost = ev.total_cost_usd ? ` · $${ev.total_cost_usd.toFixed(2)}` : '';
+      out.push({ kind: 'end', text: `${ev.result ?? ''}${cost}`.trim(), error: !!ev.is_error });
+    }
+    if (!Array.isArray(ev.message?.content)) continue;
+    for (const c of ev.message.content as {
+      type?: string;
+      text?: string;
+      thinking?: string;
+      name?: string;
+      input?: Record<string, unknown>;
+      content?: unknown;
+      is_error?: boolean;
+    }[]) {
+      if (c.type === 'text' && c.text?.trim()) out.push({ kind: 'say', text: c.text.trim() });
+      if (c.type === 'thinking' && c.thinking?.trim()) out.push({ kind: 'think', text: c.thinking.trim() });
+      if (c.type === 'tool_use' && c.name) {
+        const cmd = typeof c.input?.command === 'string' ? c.input.command : null;
+        out.push({
+          kind: 'call',
+          text: cmd ? `${c.name}: ${cmd}` : `${c.name} ${JSON.stringify(c.input ?? {}, null, 2)}`,
+        });
+      }
+      if (c.type === 'tool_result') {
+        const text = Array.isArray(c.content)
+          ? (c.content as { text?: string }[]).map((p) => p.text ?? '').join('\n')
+          : String(c.content ?? '');
+        out.push({ kind: 'output', text: clip(text, 8000), error: !!c.is_error });
+      }
+    }
+  }
+  return out;
+}
+
 /** One readable step of the agent; the UI words it in the chosen language. */
 export type AgentStep = {
   do: 'note' | 'read' | 'search' | 'edit' | 'write' | 'run' | 'todo' | 'tool' | 'done' | 'error';
