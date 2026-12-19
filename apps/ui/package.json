@@ -14,7 +14,7 @@
   "dependencies": {
     "@factory/app": "workspace:*",
     "@ui-sdk/core": "0.1.0-beta.24",
-    "@ui-sdk/svelte": "0.1.0-beta.24"
+    "@ui-sdk/svelte": "0.1.0-beta.25"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.7",
